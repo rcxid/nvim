@@ -11,6 +11,8 @@ local _root_expanded = true
 local _expanded = {}
 local _nodes = {}
 local _show_hidden_override = nil
+local _started_with_stdin = false
+local _setup_done = false
 local _ns = vim.api.nvim_create_namespace("nvim_core_tree")
 
 local function core_tree()
@@ -335,6 +337,48 @@ function M.toggle()
   else
     M.open()
   end
+end
+
+local function should_auto_open()
+  if settings.get("tree", "auto_open") == false then
+    return false
+  end
+  if _started_with_stdin then
+    return false
+  end
+  if vim.fn.argc() > 0 then
+    return false
+  end
+  if #vim.api.nvim_list_uis() == 0 then
+    return false
+  end
+  return true
+end
+
+function M.setup()
+  if _setup_done then
+    return
+  end
+  _setup_done = true
+
+  local group = vim.api.nvim_create_augroup("NvimCoreTreeSetup", { clear = true })
+
+  vim.api.nvim_create_autocmd("StdinReadPre", {
+    group = group,
+    callback = function()
+      _started_with_stdin = true
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("VimEnter", {
+    group = group,
+    nested = true,
+    callback = function()
+      if should_auto_open() then
+        M.open()
+      end
+    end,
+  })
 end
 
 return M

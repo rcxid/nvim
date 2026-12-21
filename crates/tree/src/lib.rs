@@ -56,6 +56,15 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(true),
             },
+            SettingItem {
+                key: "auto_open".into(),
+                label: "Auto open".into(),
+                description:
+                    "Automatically open the file tree when starting nvim with no file arguments."
+                        .into(),
+                kind: SettingKind::Bool,
+                default: SettingValue::Bool(true),
+            },
         ],
     }
 }
@@ -146,7 +155,10 @@ mod tests {
         let spec = plugin_spec();
         assert_eq!(spec.id, "tree");
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, vec!["toggle", "width", "show_hidden", "git_status"]);
+        assert_eq!(
+            keys,
+            vec!["toggle", "width", "show_hidden", "git_status", "auto_open"]
+        );
     }
 
     #[test]
