@@ -13,6 +13,7 @@ pub struct NvimApi {
     buf_set_lines: LuaFunction,
     buf_get_lines: LuaFunction,
     buf_line_count: LuaFunction,
+    buf_get_mark: LuaFunction,
     buf_clear_namespace: LuaFunction,
     buf_set_extmark: LuaFunction,
     create_namespace: LuaFunction,
@@ -29,6 +30,7 @@ pub struct NvimApi {
     win_set_cursor: LuaFunction,
     get_current_win: LuaFunction,
     set_current_win: LuaFunction,
+    get_current_buf: LuaFunction,
     list_wins: LuaFunction,
     list_uis: LuaFunction,
     get_option_value: LuaFunction,
@@ -63,6 +65,7 @@ impl NvimApi {
             buf_set_lines: api.get("nvim_buf_set_lines")?,
             buf_get_lines: api.get("nvim_buf_get_lines")?,
             buf_line_count: api.get("nvim_buf_line_count")?,
+            buf_get_mark: api.get("nvim_buf_get_mark")?,
             buf_clear_namespace: api.get("nvim_buf_clear_namespace")?,
             buf_set_extmark: api.get("nvim_buf_set_extmark")?,
             create_namespace: api.get("nvim_create_namespace")?,
@@ -79,6 +82,7 @@ impl NvimApi {
             win_set_cursor: api.get("nvim_win_set_cursor")?,
             get_current_win: api.get("nvim_get_current_win")?,
             set_current_win: api.get("nvim_set_current_win")?,
+            get_current_buf: api.get("nvim_get_current_buf")?,
             list_wins: api.get("nvim_list_wins")?,
             list_uis: api.get("nvim_list_uis")?,
             get_option_value: api.get("nvim_get_option_value")?,
@@ -132,6 +136,11 @@ impl NvimApi {
 
     pub fn buf_line_count(&self, buf: i64) -> LuaResult<i64> {
         self.buf_line_count.call(buf)
+    }
+
+    pub fn buf_get_mark(&self, buf: i64, name: &str) -> LuaResult<(i64, i64)> {
+        let pos: LuaTable = self.buf_get_mark.call((buf, name))?;
+        Ok((pos.get(1)?, pos.get(2)?))
     }
 
     pub fn buf_clear_namespace(
@@ -217,6 +226,10 @@ impl NvimApi {
 
     pub fn set_current_win(&self, win: i64) -> LuaResult<()> {
         self.set_current_win.call(win)
+    }
+
+    pub fn get_current_buf(&self) -> LuaResult<i64> {
+        self.get_current_buf.call(())
     }
 
     pub fn list_wins(&self) -> LuaResult<Vec<i64>> {
