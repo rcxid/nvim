@@ -30,10 +30,30 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
 
     tbl.set(
         "preview",
-        lua.create_function(|lua, (path, max_lines): (String, usize)| {
-            let lines = nvim_finder::read_preview(&path, max_lines).map_err(LuaError::runtime)?;
-            lua.create_sequence_from(lines)
-        })?,
+        lua.create_function(
+            |lua, (path, max_lines, skip_binary): (String, usize, Option<bool>)| {
+                let res = nvim_finder::read_preview_with_options(
+                    &path,
+                    max_lines,
+                    skip_binary.unwrap_or(true),
+                )
+                .map_err(LuaError::runtime)?;
+                match res {
+                    nvim_finder::PreviewContent::Binary => {
+                        let tbl = lua.create_table()?;
+                        tbl.set("is_binary", true)?;
+                        tbl.set("lines", lua.create_table()?)?;
+                        Ok(tbl)
+                    }
+                    nvim_finder::PreviewContent::Text(lines) => {
+                        let tbl = lua.create_table()?;
+                        tbl.set("is_binary", false)?;
+                        tbl.set("lines", lua.create_sequence_from(lines)?)?;
+                        Ok(tbl)
+                    }
+                }
+            },
+        )?,
     )?;
 
     Ok(tbl)

@@ -38,6 +38,10 @@ local function effective_show_hidden()
   return settings.get("finder", "show_hidden") == true
 end
 
+local function effective_skip_binary()
+  return settings.get("finder", "skip_binary") ~= false
+end
+
 local function find_editor_win()
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     local cfg = vim.api.nvim_win_get_config(win)
@@ -89,9 +93,9 @@ local function render_preview()
   end
 
   local abs_path = vim.fs.joinpath(_root, match.rel_path)
-  local ok, lines = pcall(core_finder().preview, abs_path, effective_preview_lines())
+  local ok, result = pcall(core_finder().preview, abs_path, effective_preview_lines(), effective_skip_binary())
   if not ok then
-    local err_lines = vim.split("Preview error: " .. tostring(lines), "\n", { plain = true })
+    local err_lines = vim.split("Preview error: " .. tostring(result), "\n", { plain = true })
     vim.bo[_ui.right_buf].filetype = ""
     _ui.set_lines("right", err_lines, {
       { line = 0, col_start = 0, col_end = #err_lines[1], group = "DiagnosticError" },
@@ -99,6 +103,16 @@ local function render_preview()
     return
   end
 
+  if result.is_binary then
+    local msg = "(binary file - preview skipped)"
+    vim.bo[_ui.right_buf].filetype = ""
+    _ui.set_lines("right", { msg }, {
+      { line = 0, col_start = 0, col_end = #msg, group = "Comment" },
+    })
+    return
+  end
+
+  local lines = result.lines or {}
   if #lines == 0 then
     local msg = "(empty file)"
     vim.bo[_ui.right_buf].filetype = ""

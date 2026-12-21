@@ -3,7 +3,7 @@
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
 };
 
@@ -16,6 +16,13 @@ const IGNORED_DIRS: &[&str] = &[".git", "target", "node_modules"];
 pub struct MatchItem {
     pub rel_path: String,
     pub score: i32,
+}
+
+/// Result of reading a file preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewContent {
+    Text(Vec<String>),
+    Binary,
 }
 
 /// Returns the settings schema declared by the `finder` plugin.
@@ -60,6 +67,13 @@ pub fn plugin_spec() -> PluginSpec {
                 description: "Include dotfiles in search results (.git, target, node_modules remain ignored).".into(),
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(false),
+            },
+            SettingItem {
+                key: "skip_binary".into(),
+                label: "Skip binary preview".into(),
+                description: "Avoid previewing binary or non-UTF-8 files in the preview pane.".into(),
+                kind: SettingKind::Bool,
+                default: SettingValue::Bool(true),
             },
         ],
     }
@@ -245,6 +259,41 @@ pub fn match_files(files: &[String], query: &str, max_results: usize) -> Vec<Mat
     matches
 }
 
+fn is_binary_sample(sample: &[u8]) -> bool {
+    if sample.contains(&0) {
+        return true;
+    }
+    match std::str::from_utf8(sample) {
+        Ok(_) => false,
+        // Ignore incomplete multi-byte sequence right at the sample boundary.
+        Err(e) => e.error_len().is_some(),
+    }
+}
+
+/// Read up to `max_lines` lines from `path` for preview rendering.
+/// When `skip_binary` is true, inspects the first 8 KiB and returns `PreviewContent::Binary`
+/// for NUL-containing or invalid UTF-8 files.
+pub fn read_preview_with_options(
+    path: &str,
+    max_lines: usize,
+    skip_binary: bool,
+) -> Result<PreviewContent, String> {
+    if skip_binary {
+        let mut probe =
+            File::open(path).map_err(|e| format!("failed to open preview file: {e}"))?;
+        let mut buf = [0u8; 8192];
+        let n = probe
+            .read(&mut buf)
+            .map_err(|e| format!("failed to inspect preview file: {e}"))?;
+        if is_binary_sample(&buf[..n]) {
+            return Ok(PreviewContent::Binary);
+        }
+    }
+
+    let lines = read_preview(path, max_lines)?;
+    Ok(PreviewContent::Text(lines))
+}
+
 /// Read up to `max_lines` lines from `path` for preview rendering.
 pub fn read_preview(path: &str, max_lines: usize) -> Result<Vec<String>, String> {
     let file = File::open(path).map_err(|e| format!("failed to open preview file: {e}"))?;
@@ -282,7 +331,13 @@ mod tests {
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
         assert_eq!(
             keys,
-            vec!["files", "max_results", "preview_lines", "show_hidden"]
+            vec![
+                "files",
+                "max_results",
+                "preview_lines",
+                "show_hidden",
+                "skip_binary",
+            ]
         );
     }
 
@@ -324,5 +379,25 @@ mod tests {
         assert_eq!(broad.len(), 3);
         assert_eq!(broad[0].rel_path, "lua/config/finder.lua");
         assert!(match_files(&files, "zzz", 10).is_empty());
+    }
+
+    #[test]
+    fn read_preview_skips_binary_when_enabled() {
+        let root = temp_dir("binary");
+        let bin_path = root.join("data.bin");
+        fs::write(&bin_path, b"hello\0world").unwrap();
+        let text_path = root.join("note.txt");
+        fs::write(&text_path, "hello\nworld\n").unwrap();
+
+        let bin_res = read_preview_with_options(&bin_path.to_string_lossy(), 10, true).unwrap();
+        assert_eq!(bin_res, PreviewContent::Binary);
+
+        let text_res = read_preview_with_options(&text_path.to_string_lossy(), 10, true).unwrap();
+        assert_eq!(
+            text_res,
+            PreviewContent::Text(vec!["hello".into(), "world".into()])
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
