@@ -105,9 +105,11 @@ local function render_preview()
   local file = current_file()
   if not file then
     vim.bo[_ui.right_buf].filetype = ""
-    _ui.set_lines("right", { "No scratch file selected.", "", "Press n to create one." }, {
-      { line = 0, col_start = 0, col_end = 25, group = "Comment" },
-      { line = 2, col_start = 0, col_end = 22, group = "Comment" },
+    local msg1 = "No scratch file selected."
+    local msg2 = "Press n to create one."
+    _ui.set_lines("right", { msg1, "", msg2 }, {
+      { line = 0, col_start = 0, col_end = #msg1, group = "Comment" },
+      { line = 2, col_start = 0, col_end = #msg2, group = "Comment" },
     })
     return
   end
@@ -143,8 +145,9 @@ local function render_list(preserve_cursor)
   _files = core_scratch().list(M.scratch_dir())
 
   if #_files == 0 then
-    _ui.set_lines("left", { "(no scratch files yet - press n to create)" }, {
-      { line = 0, col_start = 0, col_end = 43, group = "Comment" },
+    local msg = "(no scratch files yet - press n to create)"
+    _ui.set_lines("left", { msg }, {
+      { line = 0, col_start = 0, col_end = #msg, group = "Comment" },
     })
     render_preview()
     return
