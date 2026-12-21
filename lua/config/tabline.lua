@@ -6,10 +6,41 @@ local function escape_statusline(text)
   return (text:gsub("%%", "%%%%"))
 end
 
-function M.click(bufnr)
-  if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-    vim.api.nvim_set_current_buf(bufnr)
+local function find_editor_win()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local cfg = vim.api.nvim_win_get_config(win)
+    if not cfg.relative or cfg.relative == "" then
+      local buf = vim.api.nvim_win_get_buf(win)
+      if vim.bo[buf].buftype == "" and vim.bo[buf].filetype ~= "nvim_core_tree" then
+        return win
+      end
+    end
   end
+  return nil
+end
+
+function M.click(bufnr)
+  if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+
+  local cur_win = vim.api.nvim_get_current_win()
+  local cur_buf = vim.api.nvim_win_get_buf(cur_win)
+  local cur_cfg = vim.api.nvim_win_get_config(cur_win)
+  local is_special = (cur_cfg.relative and cur_cfg.relative ~= "")
+    or vim.bo[cur_buf].buftype ~= ""
+    or vim.bo[cur_buf].filetype == "nvim_core_tree"
+
+  if is_special then
+    local target = find_editor_win()
+    if target then
+      vim.api.nvim_set_current_win(target)
+    else
+      vim.cmd("rightbelow vsplit")
+    end
+  end
+
+  vim.api.nvim_set_current_buf(bufnr)
 end
 
 function M.close(bufnr)
