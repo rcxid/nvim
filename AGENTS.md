@@ -47,7 +47,12 @@ nvim_core_types = { workspace = true }
 - **动态库产物**：`lua/nvim_core.so`（Windows 为 `.dll`）为构建产物，已加入 `.gitignore`，禁止提交。
 - **提交规范**：严禁将 `*.log`（如 `nvim.log`）及 `target/` 等临时/编译产物提交至 Git。
 
-## 4. 插件与配置约定
+## 4. 代码规范
+
+- **禁止使用递归**：所有树/图/目录遍历等逻辑统一使用显式栈（`Vec`）或循环实现，避免深层数据导致栈溢出。
+- **代码格式化**：提交 Rust 代码前执行 `cargo +nightly fmt`（遵循根目录 `rustfmt.toml`）。
+
+## 5. 插件与配置约定
 
 - **Settings 架构**：业务插件通过 `nvim_core_types::settings::PluginSpec` 声明可配置项与默认值；配置文件路径为 `stdpath("data")/nvim_core/settings.toml`，格式为 `[plugins.<plugin_name>]`，仅保存与默认值不同的覆盖项。
 - **线程安全**：后续引入后台线程时，禁止在子线程直接调用 Lua 或 Neovim API，需通过 `vim.uv.new_async()` 回到主线程执行。
