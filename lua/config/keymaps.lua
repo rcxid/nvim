@@ -32,6 +32,9 @@ end)
 settings.register_action("scratch.list", function()
   require("config.scratch").toggle_list()
 end)
+settings.register_action("finder.files", function()
+  require("config.finder").find_files()
+end)
 settings.reload()
 
 -- Fallback Vim-style mappings & user commands.
@@ -62,3 +65,7 @@ end, { desc = "Create a new persistent scratch file" })
 vim.api.nvim_create_user_command("NvimCoreScratchList", function()
   require("config.scratch").toggle_list()
 end, { desc = "Toggle scratch file list and preview UI" })
+
+vim.api.nvim_create_user_command("NvimCoreFinderFiles", function()
+  require("config.finder").find_files()
+end, { desc = "Open nvim_core fuzzy file finder" })

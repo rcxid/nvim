@@ -1,5 +1,6 @@
 mod comment;
 mod debug;
+mod finder;
 mod git;
 mod scratch;
 mod session;
@@ -25,6 +26,11 @@ pub(crate) const MODULES: &[ModuleEntry] = &[
         name: "debug",
         build: debug::build,
         schema: None,
+    },
+    ModuleEntry {
+        name: "finder",
+        build: finder::build,
+        schema: Some(nvim_finder::plugin_spec),
     },
     ModuleEntry {
         name: "git",

@@ -250,7 +250,30 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 13. 关键技术注意点
+## 13. `finder` 插件规划（v1）
+
+极简全局模糊文件搜索器（类似精简版 Telescope），直接复用 `lua/ui/split_float.lua` 双栏浮窗展示搜索结果与文件内容预览。
+
+- **Rust 侧（`crates/finder`）**：
+  - 声明 `plugin_spec()`，自动接入 `:NvimCoreSettings`：
+    - `files`（`Keymap`，`modes: ["n"]`，默认 `["<leader>ff"]`）：打开模糊文件搜索。
+    - `max_results`（`Int`，`min: 10`、`max: 500`，默认 `100`）：最多显示的匹配结果数。
+    - `preview_lines`（`Int`，`min: 20`、`max: 500`，默认 `200`）：右侧预览最多读取的行数。
+    - `show_hidden`（`Bool`，默认 `false`）：是否包含隐藏文件（始终跳过 `.git`、`target`、`node_modules`）。
+  - 使用**显式栈迭代 DFS**（严格禁止递归）收集项目文件相对路径。
+  - 实现轻量模糊匹配打分（大小写不敏感子序列匹配，对前缀、连续命中、路径分隔边界与文件名命中加分），按 `(score desc, len asc, path asc)` 排序。
+  - 打开浮窗时扫描一次磁盘文件列表，输入查询词时纯内存即时过滤，避免重复 IO。
+- **Bridge 侧（`crates/bridge/src/finder.rs`）**：
+  - 沿用方案 A，暴露 `collect`、`match_files`、`preview`，并在 `MODULES` 注册表中追加 `finder`。
+- **Lua 侧（`lua/config/finder.lua`）**：
+  - 复用 `split_float.lua`（左栏匹配结果列表 + 右栏语法高亮预览），上方挂 1 行输入框支持实时过滤。
+  - 按键：输入即过滤、`<C-n>`/`<C-p>`/`<Down>`/`<Up>` 上下选择、`<CR>` 在主编辑窗口打开、`<Esc>`/`<C-c>` 关闭。
+  - 命令：`:NvimCoreFinderFiles`。
+- **后续 v2 可扩展**：全局内容搜索（`grep`）、匹配字符高亮、`.gitignore` 过滤。
+
+---
+
+## 14. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings.schemas_json()` 均直接复用该表，新增插件只需追加 1 项即可自动接入懒加载与 Settings UI。
 2. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
@@ -258,7 +281,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 14. 分阶段路线图
+## 15. 分阶段路线图
 
 - **Phase 1：工程骨架与链路验证（已完成）**
   - 初始化 `.gitignore`、`Cargo.toml` Workspace（Rust 2024、`crates/*`）、`crates/core`、`crates/bridge`、`crates/comment`
@@ -274,7 +297,8 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
   - **Step 3A（已完成）**：开发 `crates/session`（会话记忆插件 v1）并接入 Settings Schema
   - **Step 3B（已完成）**：开发 `crates/tree`（左侧项目文件树 v1）并接入 Settings Schema
   - **Step 3C（已完成）**：开发 `crates/git` v1（状态解析 + 目录冒泡 + 集成进 `tree`）
-  - **Step 3D（规划中）**：开发 `crates/scratch` v1（持久化临时文件管理 + 双栏列表/预览浮窗）
+  - **Step 3D（已完成）**：开发 `crates/scratch` v1（持久化临时文件管理 + 双栏列表/预览浮窗）
+  - **Step 3E（当前）**：开发 `crates/finder` v1（全局模糊文件搜索 + 实时预览）
   - 在 `crates/core` 中引入共享异步任务/线程通知机制（按需将大仓库 `git status` 移至后台线程）
 - **Phase 4：跨平台验证**
   - 在 Linux 与 Windows 环境验证构建脚本与 `mlua` 链接流程

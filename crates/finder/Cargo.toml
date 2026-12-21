@@ -1,0 +1,7 @@
+[package]
+name = "nvim_finder"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+nvim_core_types = { workspace = true }
