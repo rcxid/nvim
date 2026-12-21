@@ -5,6 +5,7 @@
 
 use mlua::prelude::*;
 
+#[derive(Clone)]
 pub struct NvimApi {
     create_buf: LuaFunction,
     buf_is_valid: LuaFunction,
@@ -384,13 +385,17 @@ impl NvimApi {
     }
 }
 
-/// Ensure `NvimApi` is initialized once in `lua`'s `AppData` and return a reference to it.
-pub fn api(lua: &Lua) -> LuaResult<mlua::AppDataRef<'_, NvimApi>> {
-    if lua.app_data_ref::<NvimApi>().is_none() {
-        let instance = NvimApi::from_lua(lua)?;
-        lua.set_app_data(instance);
+/// Ensure `NvimApi` is initialized once in `lua`'s `AppData` and return a cheap handle clone.
+///
+/// Cloning releases `mlua`'s `AppData` borrow immediately so re-entrant callbacks
+/// (such as `vim.ui.input`, `vim.ui.select`, or autocmds fired by `vim.cmd`) never panic
+/// with `cannot mutably borrow app data container`.
+pub fn api(lua: &Lua) -> LuaResult<NvimApi> {
+    if let Some(existing) = lua.app_data_ref::<NvimApi>() {
+        return Ok(existing.clone());
     }
-    Ok(lua
-        .app_data_ref::<NvimApi>()
-        .expect("NvimApi was just inserted into AppData"))
+    let instance = NvimApi::from_lua(lua)?;
+    let cloned = instance.clone();
+    lua.set_app_data(instance);
+    Ok(cloned)
 }
