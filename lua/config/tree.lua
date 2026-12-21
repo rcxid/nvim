@@ -194,9 +194,14 @@ function M.activate()
   if target then
     vim.api.nvim_set_current_win(target)
   else
+    local tree_win = _win
     vim.cmd("rightbelow vsplit")
+    if tree_win and vim.api.nvim_win_is_valid(tree_win) then
+      vim.api.nvim_win_set_width(tree_win, effective_width())
+    end
   end
   vim.cmd("edit " .. vim.fn.fnameescape(node.path))
+  vim.cmd("redrawtabline")
 end
 
 function M.collapse_or_parent()
