@@ -3,9 +3,10 @@
 //! Avoids C-ABI coupling (unlike `nvim-oxi`) while caching `LuaFunction` handles
 //! in `mlua`'s `AppData` so repeated calls skip global `_G.vim` lookups.
 
+use std::rc::Rc;
+
 use mlua::prelude::*;
 
-#[derive(Clone)]
 pub struct NvimApi {
     create_buf: LuaFunction,
     buf_is_valid: LuaFunction,
@@ -385,17 +386,17 @@ impl NvimApi {
     }
 }
 
-/// Ensure `NvimApi` is initialized once in `lua`'s `AppData` and return a cheap handle clone.
+/// Ensure `NvimApi` is initialized once in `lua`'s `AppData` and return a cheap `Rc` handle.
 ///
-/// Cloning releases `mlua`'s `AppData` borrow immediately so re-entrant callbacks
-/// (such as `vim.ui.input`, `vim.ui.select`, or autocmds fired by `vim.cmd`) never panic
-/// with `cannot mutably borrow app data container`.
-pub fn api(lua: &Lua) -> LuaResult<NvimApi> {
-    if let Some(existing) = lua.app_data_ref::<NvimApi>() {
-        return Ok(existing.clone());
+/// Cloning the `Rc` releases `mlua`'s `AppData` borrow immediately (with only a single
+/// non-atomic refcount bump) so re-entrant callbacks (such as `vim.ui.input`, `vim.ui.select`,
+/// or autocmds fired by `vim.cmd`) never panic with `cannot mutably borrow app data container`.
+pub fn api(lua: &Lua) -> LuaResult<Rc<NvimApi>> {
+    if let Some(existing) = lua.app_data_ref::<Rc<NvimApi>>() {
+        return Ok(Rc::clone(&existing));
     }
-    let instance = NvimApi::from_lua(lua)?;
-    let cloned = instance.clone();
+    let instance = Rc::new(NvimApi::from_lua(lua)?);
+    let cloned = Rc::clone(&instance);
     lua.set_app_data(instance);
     Ok(cloned)
 }
