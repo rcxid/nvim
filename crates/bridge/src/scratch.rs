@@ -12,9 +12,13 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
 
     tbl.set(
         "create",
-        lua.create_function(|_, (dir, name, ext): (String, String, String)| {
-            nvim_scratch::create_file(&dir, &name, &ext).map_err(LuaError::runtime)
-        })?,
+        lua.create_function(
+            |_, (dir, name, ext, date): (String, String, String, Option<String>)| match date {
+                Some(d) => nvim_scratch::create_file_with_date(&dir, &name, &ext, &d)
+                    .map_err(LuaError::runtime),
+                None => nvim_scratch::create_file(&dir, &name, &ext).map_err(LuaError::runtime),
+            },
+        )?,
     )?;
 
     tbl.set(

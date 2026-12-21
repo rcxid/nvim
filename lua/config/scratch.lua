@@ -179,7 +179,8 @@ function M.create_with_ext(name, ext, remember)
   if remember then
     remember_file_type(safe_ext)
   end
-  local ok_create, path = pcall(core_scratch().create, M.scratch_dir(), name or "", safe_ext)
+  local today = os.date("%Y%m%d")
+  local ok_create, path = pcall(core_scratch().create, M.scratch_dir(), name or "", safe_ext, today)
   if not ok_create then
     vim.notify("nvim_core: " .. tostring(path), vim.log.levels.WARN)
     return nil
@@ -189,7 +190,7 @@ end
 
 local function prompt_filename_and_open(ext, remember)
   vim.ui.input({
-    prompt = string.format("Scratch name (blank = timestamp.%s): ", ext),
+    prompt = string.format("Scratch name (blank = scratch-%s-NNNNNN.%s): ", os.date("%Y%m%d"), ext),
   }, function(input)
     if input == nil then
       return

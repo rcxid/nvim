@@ -114,36 +114,79 @@ fn validate_file_name(name: &str) -> Result<String, String> {
     }
 }
 
-fn timestamp_name(ext: &str) -> String {
-    let secs = SystemTime::now()
+/// Convert Unix timestamp seconds to UTC `YYYYMMDD` (Howard Hinnant's civil-from-days).
+fn utc_yyyymmdd() -> String {
+    let days = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| (d.as_secs() / 86_400) as i64)
         .unwrap_or(0);
-    format!("scratch-{secs}.{ext}")
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}{m:02}{d:02}")
 }
 
-/// Create a new scratch file inside `dir`.
-///
-/// - If `name_or_empty` is blank, generates a timestamp-based filename with `ext`.
-/// - If `name_or_empty` has no extension, appends `.{ext}`.
-/// - Rejects path separators, `..`, and overwriting existing files.
-pub fn create_file(dir: &str, name_or_empty: &str, ext: &str) -> Result<String, String> {
+fn validate_date_yyyymmdd(date: &str) -> String {
+    let trimmed = date.trim();
+    if trimmed.len() == 8 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        trimmed.to_string()
+    } else {
+        utc_yyyymmdd()
+    }
+}
+
+fn next_daily_name(root: &Path, date: &str, ext: &str) -> String {
+    let prefix = format!("scratch-{date}-");
+    let mut max_seq: Option<u32> = None;
+
+    if let Ok(read_dir) = fs::read_dir(root) {
+        for entry in read_dir.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Some(rest) = name.strip_prefix(&prefix) else {
+                continue;
+            };
+            let seq_part = rest.split('.').next().unwrap_or("");
+            if seq_part.len() == 6 && seq_part.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(n) = seq_part.parse::<u32>() {
+                    max_seq = Some(max_seq.map_or(n, |cur| cur.max(n)));
+                }
+            }
+        }
+    }
+
+    let mut seq = max_seq.map_or(0, |n| n.saturating_add(1));
+    loop {
+        let candidate = format!("{prefix}{seq:06}.{ext}");
+        if !root.join(&candidate).exists() {
+            return candidate;
+        }
+        seq = seq.saturating_add(1);
+    }
+}
+
+/// Create a new scratch file inside `dir` using an explicit `YYYYMMDD` date string
+/// for daily sequence auto-naming (`scratch-YYYYMMDD-NNNNNN.<ext>`, starting at `000000`).
+pub fn create_file_with_date(
+    dir: &str,
+    name_or_empty: &str,
+    ext: &str,
+    date_yyyymmdd: &str,
+) -> Result<String, String> {
     let safe_ext = normalize_ext(ext)?;
     let root = Path::new(dir);
     fs::create_dir_all(root).map_err(|e| format!("failed to create scratch directory: {e}"))?;
 
     let raw_name = name_or_empty.trim();
     let final_name = if raw_name.is_empty() {
-        let candidate = timestamp_name(&safe_ext);
-        if root.join(&candidate).exists() {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
-                .unwrap_or(0);
-            format!("scratch-{nanos}.{safe_ext}")
-        } else {
-            candidate
-        }
+        let date = validate_date_yyyymmdd(date_yyyymmdd);
+        next_daily_name(root, &date, &safe_ext)
     } else {
         let validated = validate_file_name(raw_name)?;
         if Path::new(&validated).extension().is_some() {
@@ -161,6 +204,11 @@ pub fn create_file(dir: &str, name_or_empty: &str, ext: &str) -> Result<String, 
         .map_err(|e| format!("failed to create scratch file {}: {e}", full_path.display()))?;
 
     Ok(full_path.to_string_lossy().to_string())
+}
+
+/// Create a new scratch file inside `dir` (uses UTC date when auto-naming).
+pub fn create_file(dir: &str, name_or_empty: &str, ext: &str) -> Result<String, String> {
+    create_file_with_date(dir, name_or_empty, ext, &utc_yyyymmdd())
 }
 
 /// List all regular files inside `dir`, sorted by most recently modified first.
@@ -276,8 +324,17 @@ mod tests {
             "no overwrite"
         );
 
-        let auto_named = create_file(&dir_str, "", ".sql").expect("auto timestamp sql");
-        assert!(auto_named.ends_with(".sql"));
+        let auto_named =
+            create_file_with_date(&dir_str, "", ".sql", "20261221").expect("auto daily sql");
+        assert!(auto_named.ends_with("scratch-20261221-000000.sql"));
+
+        let auto_second =
+            create_file_with_date(&dir_str, "", "md", "20261221").expect("auto daily second");
+        assert!(auto_second.ends_with("scratch-20261221-000001.md"));
+
+        let auto_next_day =
+            create_file_with_date(&dir_str, "", "md", "20261222").expect("auto next day");
+        assert!(auto_next_day.ends_with("scratch-20261222-000000.md"));
 
         assert!(create_file(&dir_str, "../escape", "md").is_err());
         assert!(create_file(&dir_str, "sub/file", "md").is_err());
@@ -287,10 +344,10 @@ mod tests {
         assert_eq!(preview, vec!["line1", "line2"]);
 
         let files = list_files(&dir_str);
-        assert_eq!(files.len(), 2);
+        assert_eq!(files.len(), 4);
 
         delete_file(&dir_str, &created).expect("delete note.md");
-        assert_eq!(list_files(&dir_str).len(), 1);
+        assert_eq!(list_files(&dir_str).len(), 3);
 
         let outside = temp_dir("outside").join("keep.txt");
         fs::write(&outside, "keep").unwrap();
