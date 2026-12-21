@@ -1,4 +1,5 @@
 local map = vim.keymap.set
+local settings = require("config.settings")
 
 local function comment_current_line()
   require("config.comment").toggle_current_line()
@@ -11,17 +12,28 @@ local function comment_visual_selection()
   require("config.comment").toggle_visual_selection()
 end
 
--- Lazy-load Rust-backed comment toggling on first use.
--- Map both <C-/> (CSI u / Kitty protocol) and <C-_> (legacy terminals encoding Ctrl+/).
-for _, lhs in ipairs({ "<C-/>", "<C-_>" }) do
-  map("n", lhs, comment_current_line, { desc = "Toggle comment (current line, Rust)" })
-  map("x", lhs, comment_visual_selection, { desc = "Toggle comment (visual selection, Rust)" })
-  map("i", lhs, comment_current_line, { desc = "Toggle comment (current line, Rust)" })
+local function comment_toggle_action()
+  local mode = vim.fn.mode()
+  if mode == "v" or mode == "V" or mode == "\22" then
+    comment_visual_selection()
+  else
+    comment_current_line()
+  end
 end
 
+-- Register schema-driven actions and bind keymaps from settings.toml + defaults.
+settings.register_action("comment.toggle_line", comment_toggle_action)
+settings.reload()
+
+-- Fallback Vim-style mappings & user commands.
 map("n", "gcc", comment_current_line, { desc = "Toggle comment (current line, Rust)" })
 map("x", "gc", comment_visual_selection, { desc = "Toggle comment (visual selection, Rust)" })
 
 vim.api.nvim_create_user_command("NvimCoreComment", function(opts)
   require("config.comment").toggle_range(opts.line1, opts.line2)
 end, { range = true, desc = "Toggle line comments using nvim_core" })
+
+vim.api.nvim_create_user_command("NvimCoreReloadSettings", function()
+  settings.reload()
+  vim.notify("nvim_core: settings reloaded from " .. settings.config_path())
+end, { desc = "Reload nvim_core settings.toml and reapply keymaps" })

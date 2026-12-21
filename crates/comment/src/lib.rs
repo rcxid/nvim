@@ -1,5 +1,34 @@
 //! Line-comment toggle logic using Neovim's `commentstring`.
 
+use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
+
+/// Returns the settings schema declared by the `comment` plugin.
+pub fn plugin_spec() -> PluginSpec {
+    PluginSpec {
+        id: "comment".into(),
+        name: "Comment".into(),
+        settings: vec![
+            SettingItem {
+                key: "toggle_line".into(),
+                label: "Toggle line comment".into(),
+                description: "Keymaps to toggle line comments in normal, visual, and insert modes."
+                    .into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into(), "x".into(), "i".into()],
+                },
+                default: SettingValue::StringList(vec!["<C-/>".into(), "<C-_>".into()]),
+            },
+            SettingItem {
+                key: "pad_space".into(),
+                label: "Pad space".into(),
+                description: "Insert a single space between comment delimiter and code.".into(),
+                kind: SettingKind::Bool,
+                default: SettingValue::Bool(true),
+            },
+        ],
+    }
+}
+
 /// Parsed prefix and suffix around `%s` in a `commentstring`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CommentSpec<'a> {
@@ -30,12 +59,13 @@ impl<'a> CommentSpec<'a> {
         }
     }
 
-    fn comment_line(&self, line: &str, indent_bytes: usize) -> String {
+    fn comment_line(&self, line: &str, indent_bytes: usize, pad_space: bool) -> String {
         let (indent, rest) = line.split_at(indent_bytes);
+        let pad = if pad_space { " " } else { "" };
         if self.suffix.is_empty() {
-            format!("{}{} {}", indent, self.prefix, rest)
+            format!("{}{}{}{}", indent, self.prefix, pad, rest)
         } else {
-            format!("{}{} {} {}", indent, self.prefix, rest, self.suffix)
+            format!("{}{}{}{}{}{}", indent, self.prefix, pad, rest, pad, self.suffix)
         }
     }
 
@@ -66,13 +96,18 @@ fn leading_whitespace_bytes(s: &str) -> usize {
         .count()
 }
 
-/// Toggle line comments for `lines` according to Neovim's `commentstring`.
+/// Toggle line comments for `lines` according to Neovim's `commentstring`
+/// with explicit padding control.
 ///
 /// - If every non-blank line is already commented, uncomments them.
 /// - Otherwise comments every non-blank line at the minimum shared indentation.
 /// - Blank / whitespace-only lines are left unchanged.
 /// - If `commentstring` is empty or does not contain `%s`, lines are returned unchanged.
-pub fn toggle_lines(lines: &[String], commentstring: &str) -> Vec<String> {
+pub fn toggle_lines_with_options(
+    lines: &[String],
+    commentstring: &str,
+    pad_space: bool,
+) -> Vec<String> {
     let Some(spec) = CommentSpec::parse(commentstring) else {
         return lines.to_vec();
     };
@@ -115,11 +150,16 @@ pub fn toggle_lines(lines: &[String], commentstring: &str) -> Vec<String> {
                 if l.trim().is_empty() {
                     l.clone()
                 } else {
-                    spec.comment_line(l, min_indent)
+                    spec.comment_line(l, min_indent, pad_space)
                 }
             })
             .collect()
     }
+}
+
+/// Toggle line comments for `lines` using default padding (`pad_space = true`).
+pub fn toggle_lines(lines: &[String], commentstring: &str) -> Vec<String> {
+    toggle_lines_with_options(lines, commentstring, true)
 }
 
 #[cfg(test)]
@@ -177,5 +217,22 @@ mod tests {
         let input = s(&["hello"]);
         assert_eq!(toggle_lines(&input, ""), input);
         assert_eq!(toggle_lines(&input, "# no placeholder"), input);
+    }
+
+    #[test]
+    fn toggle_without_padding_space() {
+        let input = s(&["let x = 1;"]);
+        let commented = toggle_lines_with_options(&input, "// %s", false);
+        assert_eq!(commented, s(&["//let x = 1;"]));
+        let uncommented = toggle_lines_with_options(&commented, "// %s", false);
+        assert_eq!(uncommented, input);
+    }
+
+    #[test]
+    fn plugin_spec_declares_comment_settings() {
+        let spec = plugin_spec();
+        assert_eq!(spec.id, "comment");
+        assert!(spec.settings.iter().any(|item| item.key == "toggle_line"));
+        assert!(spec.settings.iter().any(|item| item.key == "pad_space"));
     }
 }

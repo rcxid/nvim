@@ -8,5 +8,8 @@ edition = "2024"
 
 [workspace.dependencies]
 mlua = { version = "0.12", features = ["luajit", "module"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
 nvim_core_types = { path = "crates/core" }
 nvim_comment = { path = "crates/comment" }

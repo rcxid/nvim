@@ -22,7 +22,12 @@ function M.toggle_range(line1, line2)
     return
   end
 
-  local updated = core_comment().toggle_lines(lines, commentstring)
+  local pad_space = require("config.settings").get("comment", "pad_space")
+  if pad_space == nil then
+    pad_space = true
+  end
+
+  local updated = core_comment().toggle_lines_with_options(lines, commentstring, pad_space)
   vim.api.nvim_buf_set_lines(bufnr, start_idx, end_idx, false, updated)
 end
 

@@ -6,7 +6,42 @@ fn build_comment_module(lua: &Lua) -> LuaResult<LuaTable> {
         let out = nvim_comment::toggle_lines(&lines, &commentstring);
         lua.create_sequence_from(out)
     })?;
+    let toggle_lines_with_options = lua.create_function(
+        |lua, (lines, commentstring, pad_space): (Vec<String>, String, bool)| {
+            let out = nvim_comment::toggle_lines_with_options(&lines, &commentstring, pad_space);
+            lua.create_sequence_from(out)
+        },
+    )?;
     tbl.set("toggle_lines", toggle_lines)?;
+    tbl.set("toggle_lines_with_options", toggle_lines_with_options)?;
+    Ok(tbl)
+}
+
+fn build_settings_module(lua: &Lua) -> LuaResult<LuaTable> {
+    let tbl = lua.create_table()?;
+
+    tbl.set(
+        "toml_to_json",
+        lua.create_function(|_, input: String| {
+            nvim_core_types::settings::toml_to_json(&input).map_err(LuaError::runtime)
+        })?,
+    )?;
+
+    tbl.set(
+        "json_to_toml",
+        lua.create_function(|_, input: String| {
+            nvim_core_types::settings::json_to_toml(&input).map_err(LuaError::runtime)
+        })?,
+    )?;
+
+    tbl.set(
+        "schemas_json",
+        lua.create_function(|_, ()| {
+            let specs = vec![nvim_comment::plugin_spec()];
+            nvim_core_types::settings::schemas_to_json(&specs).map_err(LuaError::runtime)
+        })?,
+    )?;
+
     Ok(tbl)
 }
 
@@ -23,6 +58,11 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
             "comment" => {
                 let module = build_comment_module(lua)?;
                 tbl.raw_set("comment", module.clone())?;
+                Ok(LuaValue::Table(module))
+            }
+            "settings" => {
+                let module = build_settings_module(lua)?;
+                tbl.raw_set("settings", module.clone())?;
                 Ok(LuaValue::Table(module))
             }
             _ => Ok(LuaValue::Nil),
