@@ -1,0 +1,6 @@
+# cargo +nightly fmt
+edition = "2024"
+unstable_features = true              # 开启不稳定选项
+reorder_imports = true                # 组内按字母排序，默认 true
+group_imports = "StdExternalCrate"    # std/core/alloc → 第三方 → crate/self/super 三组
+imports_granularity = "Crate"         # 同一 crate 的 use 合并成一条

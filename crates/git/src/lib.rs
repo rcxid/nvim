@@ -1,8 +1,10 @@
 //! Lightweight Git status parser using `git status --porcelain=v1 -z`.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// Normalized single-character Git status for files and propagated directories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,12 +181,18 @@ mod tests {
         );
 
         let map = parse_porcelain_z(root, raw);
-        assert_eq!(map.get("/repo/crates/tree/src/lib.rs"), Some(&GitStatus::Modified));
+        assert_eq!(
+            map.get("/repo/crates/tree/src/lib.rs"),
+            Some(&GitStatus::Modified)
+        );
         assert_eq!(map.get("/repo/crates/tree/src"), Some(&GitStatus::Modified));
         assert_eq!(map.get("/repo/crates/tree"), Some(&GitStatus::Modified));
         // `crates` contains both Modified and Untracked -> Modified wins
         assert_eq!(map.get("/repo/crates"), Some(&GitStatus::Modified));
-        assert_eq!(map.get("/repo/crates/git/Cargo.toml"), Some(&GitStatus::Untracked));
+        assert_eq!(
+            map.get("/repo/crates/git/Cargo.toml"),
+            Some(&GitStatus::Untracked)
+        );
         assert_eq!(map.get("/repo/crates/git"), Some(&GitStatus::Untracked));
         assert_eq!(map.get("/repo/new_name.rs"), Some(&GitStatus::Modified));
         assert_eq!(map.get("/repo/old_name.rs"), None);

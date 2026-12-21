@@ -5,7 +5,13 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set(
         "list",
         lua.create_function(
-            |lua, (root, expanded_dirs, show_hidden, include_git): (String, Vec<String>, bool, Option<bool>)| {
+            |lua,
+             (root, expanded_dirs, show_hidden, include_git): (
+                String,
+                Vec<String>,
+                bool,
+                Option<bool>,
+            )| {
                 let nodes = nvim_tree::build_tree(&root, &expanded_dirs, show_hidden);
                 let git_map = if include_git.unwrap_or(false) {
                     Some(nvim_git::repo_status(&root))

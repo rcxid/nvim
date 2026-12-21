@@ -8,16 +8,9 @@ use serde::{Deserialize, Serialize};
 pub enum SettingKind {
     Bool,
     String,
-    Int {
-        min: Option<i64>,
-        max: Option<i64>,
-    },
-    Enum {
-        options: Vec<String>,
-    },
-    Keymap {
-        modes: Vec<String>,
-    },
+    Int { min: Option<i64>, max: Option<i64> },
+    Enum { options: Vec<String> },
+    Keymap { modes: Vec<String> },
 }
 
 /// A concrete value for a setting item.
@@ -85,7 +78,10 @@ pad_space = true
 
         let back_to_toml = json_to_toml(&json).expect("json_to_toml should succeed");
         let reparsed: toml::Value = toml::from_str(&back_to_toml).expect("valid toml");
-        assert_eq!(reparsed["plugins"]["comment"]["pad_space"].as_bool(), Some(true));
+        assert_eq!(
+            reparsed["plugins"]["comment"]["pad_space"].as_bool(),
+            Some(true)
+        );
     }
 
     #[test]

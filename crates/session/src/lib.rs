@@ -64,7 +64,10 @@ fn fnv1a_64(input: &str) -> u64 {
 
 /// Produce a readable ASCII slug for the directory basename.
 fn dir_slug(normalized: &str) -> String {
-    let base = normalized.rsplit('/').find(|p| !p.is_empty()).unwrap_or("root");
+    let base = normalized
+        .rsplit('/')
+        .find(|p| !p.is_empty())
+        .unwrap_or("root");
     let mut slug = String::new();
     let mut prev_dash = false;
 

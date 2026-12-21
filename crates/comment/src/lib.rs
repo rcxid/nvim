@@ -54,8 +54,7 @@ impl<'a> CommentSpec<'a> {
         if self.suffix.is_empty() {
             true
         } else {
-            trimmed.len() >= self.prefix.len() + self.suffix.len()
-                && trimmed.ends_with(self.suffix)
+            trimmed.len() >= self.prefix.len() + self.suffix.len() && trimmed.ends_with(self.suffix)
         }
     }
 
@@ -65,7 +64,10 @@ impl<'a> CommentSpec<'a> {
         if self.suffix.is_empty() {
             format!("{}{}{}{}", indent, self.prefix, pad, rest)
         } else {
-            format!("{}{}{}{}{}{}", indent, self.prefix, pad, rest, pad, self.suffix)
+            format!(
+                "{}{}{}{}{}{}",
+                indent, self.prefix, pad, rest, pad, self.suffix
+            )
         }
     }
 
@@ -91,9 +93,7 @@ impl<'a> CommentSpec<'a> {
 }
 
 fn leading_whitespace_bytes(s: &str) -> usize {
-    s.bytes()
-        .take_while(|b| *b == b' ' || *b == b'\t')
-        .count()
+    s.bytes().take_while(|b| *b == b' ' || *b == b'\t').count()
 }
 
 /// Toggle line comments for `lines` according to Neovim's `commentstring`
