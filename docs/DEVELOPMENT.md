@@ -196,7 +196,20 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 11. 关键技术注意点
+## 11. 原生 LSP 配置（极简版）
+
+基于 `NVIM v0.13.0` 原生能力（零第三方插件），配置位于 `lua/config/lsp.lua`：
+
+- **Server 管理**：使用 `vim.lsp.config` + `vim.lsp.enable`，仅启用本机已安装的 server（当前预配 `rust_analyzer`、`lua_ls`）。
+  - `rust_analyzer` 默认配置 `rustfmt.extraArgs = { "+nightly" }`，与仓库 `rustfmt.toml` 保持一致。
+  - `lua_ls` 已预配 `LuaJIT` 与 `vim.env.VIMRUNTIME`，安装 `lua-language-server` 后自动生效。
+- **补全与诊断**：`LspAttach` 时启用 `vim.lsp.completion.enable(..., { autotrigger = true })`；诊断开启 `virtual_text` 与 `severity_sort`。
+- **快捷键**：在 Neovim 内置 `K`、`grn`、`gra`、`grr`、`gri` 基础上补充 `gd`、`gD`、`<leader>f`（格式化）、`<leader>d`（诊断浮窗）。
+- **后续完善**：可按需增加保存自动格式化选项、Inlay Hints 开关、接入更多语言 server（如 `lua-language-server`、`pyright`、`gopls`）或将部分开关接入 Settings UI。
+
+---
+
+## 12. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings.schemas_json()` 均直接复用该表，新增插件只需追加 1 项即可自动接入懒加载与 Settings UI。
 2. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
@@ -204,7 +217,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 12. 分阶段路线图
+## 13. 分阶段路线图
 
 - **Phase 1：工程骨架与链路验证（已完成）**
   - 初始化 `.gitignore`、`Cargo.toml` Workspace（Rust 2024、`crates/*`）、`crates/core`、`crates/bridge`、`crates/comment`
