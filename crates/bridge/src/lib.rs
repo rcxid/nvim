@@ -1,8 +1,38 @@
 use mlua::prelude::*;
+use nvim_core_types::settings::PluginSpec;
 
 const KIB: f64 = 1024.0;
 const MIB: f64 = 1024.0 * KIB;
 const GIB: f64 = 1024.0 * MIB;
+
+struct ModuleEntry {
+    name: &'static str,
+    build: fn(&Lua) -> LuaResult<LuaTable>,
+    schema: Option<fn() -> PluginSpec>,
+}
+
+const MODULES: &[ModuleEntry] = &[
+    ModuleEntry {
+        name: "comment",
+        build: build_comment_module,
+        schema: Some(nvim_comment::plugin_spec),
+    },
+    ModuleEntry {
+        name: "debug",
+        build: build_debug_module,
+        schema: None,
+    },
+    ModuleEntry {
+        name: "session",
+        build: build_session_module,
+        schema: Some(nvim_session::plugin_spec),
+    },
+    ModuleEntry {
+        name: "settings",
+        build: build_settings_module,
+        schema: None,
+    },
+];
 
 fn format_bytes(bytes: usize) -> String {
     let bytes = bytes as f64;
@@ -84,7 +114,10 @@ fn build_settings_module(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set(
         "schemas_json",
         lua.create_function(|_, ()| {
-            let specs = vec![nvim_comment::plugin_spec(), nvim_session::plugin_spec()];
+            let specs: Vec<_> = MODULES
+                .iter()
+                .filter_map(|entry| entry.schema.map(|f| f()))
+                .collect();
             nvim_core_types::settings::schemas_to_json(&specs).map_err(LuaError::runtime)
         })?,
     )?;
@@ -96,33 +129,27 @@ fn build_settings_module(lua: &Lua) -> LuaResult<LuaTable> {
 fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
     let exports = lua.create_table()?;
     exports.set("version", nvim_core_types::version())?;
+    exports.set(
+        "modules",
+        lua.create_function(|lua, ()| {
+            let names: Vec<&str> = MODULES.iter().map(|entry| entry.name).collect();
+            lua.create_sequence_from(names)
+        })?,
+    )?;
 
-    // Lazy submodule loader: only constructs each plugin table on first access.
+    // Lazy submodule loader driven by the static MODULES registry.
     let mt = lua.create_table()?;
     mt.set(
         "__index",
-        lua.create_function(|lua, (tbl, key): (LuaTable, String)| match key.as_str() {
-            "comment" => {
-                let module = build_comment_module(lua)?;
-                tbl.raw_set("comment", module.clone())?;
-                Ok(LuaValue::Table(module))
+        lua.create_function(|lua, (tbl, key): (LuaTable, String)| {
+            match MODULES.iter().find(|entry| entry.name == key.as_str()) {
+                Some(entry) => {
+                    let module = (entry.build)(lua)?;
+                    tbl.raw_set(key, module.clone())?;
+                    Ok(LuaValue::Table(module))
+                }
+                None => Ok(LuaValue::Nil),
             }
-            "debug" => {
-                let module = build_debug_module(lua)?;
-                tbl.raw_set("debug", module.clone())?;
-                Ok(LuaValue::Table(module))
-            }
-            "session" => {
-                let module = build_session_module(lua)?;
-                tbl.raw_set("session", module.clone())?;
-                Ok(LuaValue::Table(module))
-            }
-            "settings" => {
-                let module = build_settings_module(lua)?;
-                tbl.raw_set("settings", module.clone())?;
-                Ok(LuaValue::Table(module))
-            }
-            _ => Ok(LuaValue::Nil),
         })?,
     )?;
     exports.set_metatable(Some(mt))?;
