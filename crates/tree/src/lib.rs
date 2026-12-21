@@ -1,8 +1,6 @@
 //! Project file tree scanner and Settings schema for `nvim_core`.
 
-use std::collections::HashSet;
-use std::fs;
-use std::path::Path;
+use std::{collections::HashSet, fs, path::Path};
 
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
 
@@ -73,15 +71,14 @@ fn is_hidden_name(name: &str) -> bool {
     name.starts_with('.')
 }
 
-fn scan_dir(
+fn read_sorted_nodes(
     dir: &Path,
     depth: usize,
     expanded_dirs: &HashSet<String>,
     show_hidden: bool,
-    out: &mut Vec<TreeNode>,
-) {
+) -> Vec<TreeNode> {
     let Ok(read_dir) = fs::read_dir(dir) else {
-        return;
+        return Vec::new();
     };
 
     let mut entries: Vec<(String, String, bool)> = Vec::new();
@@ -106,39 +103,55 @@ fn scan_dir(
             .then_with(|| a.1.cmp(&b.1))
     });
 
-    for (path_str, name, is_dir) in entries {
-        let expanded = is_dir && expanded_dirs.contains(&path_str);
-        out.push(TreeNode {
-            path: path_str.clone(),
-            name,
-            depth,
-            is_dir,
-            expanded,
-        });
-        if expanded {
-            scan_dir(
-                Path::new(&path_str),
-                depth + 1,
-                expanded_dirs,
-                show_hidden,
-                out,
-            );
-        }
-    }
+    entries
+        .into_iter()
+        .map(|(path, name, is_dir)| {
+            let expanded = is_dir && expanded_dirs.contains(&path);
+            TreeNode {
+                path,
+                name,
+                depth,
+                is_dir,
+                expanded,
+            }
+        })
+        .collect()
 }
 
-/// Build a flattened list of visible tree nodes starting at `root`.
+/// Build a flattened list of visible tree nodes starting at `root` using iterative DFS.
 pub fn build_tree(root: &str, expanded_dirs: &[String], show_hidden: bool) -> Vec<TreeNode> {
     let expanded_set: HashSet<String> = expanded_dirs.iter().cloned().collect();
+    let mut visited: HashSet<String> = HashSet::new();
     let mut nodes = Vec::new();
-    scan_dir(Path::new(root), 0, &expanded_set, show_hidden, &mut nodes);
+
+    // Explicit stack pushed in reverse order to preserve pre-order traversal.
+    let mut stack: Vec<TreeNode> =
+        read_sorted_nodes(Path::new(root), 0, &expanded_set, show_hidden)
+            .into_iter()
+            .rev()
+            .collect();
+
+    while let Some(node) = stack.pop() {
+        if node.expanded && visited.insert(node.path.clone()) {
+            let children = read_sorted_nodes(
+                Path::new(&node.path),
+                node.depth + 1,
+                &expanded_set,
+                show_hidden,
+            );
+            stack.extend(children.into_iter().rev());
+        }
+        nodes.push(node);
+    }
+
     nodes
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
 
     fn make_temp_dir(label: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now()
