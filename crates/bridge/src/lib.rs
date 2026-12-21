@@ -1,5 +1,43 @@
 use mlua::prelude::*;
 
+const KIB: f64 = 1024.0;
+const MIB: f64 = 1024.0 * KIB;
+const GIB: f64 = 1024.0 * MIB;
+
+fn format_bytes(bytes: usize) -> String {
+    let bytes = bytes as f64;
+    if bytes >= GIB {
+        format!("{:.2} GiB", bytes / GIB)
+    } else if bytes >= MIB {
+        format!("{:.2} MiB", bytes / MIB)
+    } else if bytes >= KIB {
+        format!("{:.2} KiB", bytes / KIB)
+    } else {
+        format!("{:.0} B", bytes)
+    }
+}
+
+fn build_debug_module(lua: &Lua) -> LuaResult<LuaTable> {
+    let tbl = lua.create_table()?;
+    tbl.set(
+        "used_memory",
+        lua.create_function(|lua, ()| {
+            Ok(format!(
+                "Lua VM used memory: {}",
+                format_bytes(lua.used_memory())
+            ))
+        })?,
+    )?;
+    tbl.set(
+        "gc_collect",
+        lua.create_function(|lua, ()| {
+            lua.gc_collect()?;
+            Ok(())
+        })?,
+    )?;
+    Ok(tbl)
+}
+
 fn build_comment_module(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
     let toggle_lines = lua.create_function(|lua, (lines, commentstring): (Vec<String>, String)| {
@@ -67,6 +105,11 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
             "comment" => {
                 let module = build_comment_module(lua)?;
                 tbl.raw_set("comment", module.clone())?;
+                Ok(LuaValue::Table(module))
+            }
+            "debug" => {
+                let module = build_debug_module(lua)?;
+                tbl.raw_set("debug", module.clone())?;
                 Ok(LuaValue::Table(module))
             }
             "session" => {
