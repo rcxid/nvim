@@ -68,6 +68,10 @@ function M.open(opts)
   vim.wo[right_win].wrap = true
   vim.wo[right_win].cursorline = false
 
+  local winhl = opts.winhighlight or "NormalFloat:Normal,FloatBorder:Normal,FloatTitle:Title"
+  vim.wo[left_win].winhighlight = winhl
+  vim.wo[right_win].winhighlight = winhl
+
   local ns = vim.api.nvim_create_namespace("nvim_core_split_float_" .. left_buf)
   local augroup = vim.api.nvim_create_augroup("NvimCoreSplitFloat_" .. left_buf, { clear = true })
   local closed = false
