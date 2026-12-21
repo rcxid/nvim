@@ -91,10 +91,10 @@ local function render_preview()
   local abs_path = vim.fs.joinpath(_root, match.rel_path)
   local ok, lines = pcall(core_finder().preview, abs_path, effective_preview_lines())
   if not ok then
-    local err = "Preview error: " .. tostring(lines)
+    local err_lines = vim.split("Preview error: " .. tostring(lines), "\n", { plain = true })
     vim.bo[_ui.right_buf].filetype = ""
-    _ui.set_lines("right", { err }, {
-      { line = 0, col_start = 0, col_end = #err, group = "DiagnosticError" },
+    _ui.set_lines("right", err_lines, {
+      { line = 0, col_start = 0, col_end = #err_lines[1], group = "DiagnosticError" },
     })
     return
   end
