@@ -7,6 +7,7 @@ local M = {}
 local _win = nil
 local _buf = nil
 local _root = nil
+local _root_expanded = true
 local _expanded = {}
 local _nodes = {}
 local _show_hidden_override = nil
@@ -73,16 +74,32 @@ function M.refresh()
   local lines = {}
   local hls = {}
 
-  for _, node in ipairs(raw_nodes) do
-    local indent = string.rep("  ", node.depth)
-    local prefix = node.is_dir and (node.expanded and "▾ " or "▸ ") or "  "
-    local text = indent .. prefix .. node.name
-    local row = #lines
-    table.insert(lines, text)
-    if node.is_dir then
-      table.insert(hls, { line = row, col_start = #indent, col_end = #text, group = "Directory" })
+  local root_label = M.root_name()
+  local root_prefix = _root_expanded and "▾ " or "▸ "
+  local root_text = root_prefix .. root_label
+  table.insert(lines, root_text)
+  table.insert(hls, { line = 0, col_start = 0, col_end = #root_text, group = "Title" })
+  _nodes[1] = {
+    path = root,
+    name = root_label,
+    depth = -1,
+    is_dir = true,
+    expanded = _root_expanded,
+    is_root = true,
+  }
+
+  if _root_expanded then
+    for _, node in ipairs(raw_nodes) do
+      local indent = string.rep("  ", node.depth + 1)
+      local prefix = node.is_dir and (node.expanded and "▾ " or "▸ ") or "  "
+      local text = indent .. prefix .. node.name
+      local row = #lines
+      table.insert(lines, text)
+      if node.is_dir then
+        table.insert(hls, { line = row, col_start = #indent, col_end = #text, group = "Directory" })
+      end
+      _nodes[#lines] = node
     end
-    _nodes[#lines] = node
   end
 
   vim.bo[_buf].modifiable = true
@@ -121,7 +138,13 @@ end
 
 function M.activate()
   local node = current_node()
-  if not node or node.is_root then
+  if not node then
+    return
+  end
+
+  if node.is_root then
+    _root_expanded = not _root_expanded
+    M.refresh()
     return
   end
 
@@ -146,7 +169,14 @@ end
 
 function M.collapse_or_parent()
   local node = current_node()
-  if not node or node.is_root then
+  if not node then
+    return
+  end
+  if node.is_root then
+    if _root_expanded then
+      _root_expanded = false
+      M.refresh()
+    end
     return
   end
   if node.is_dir and node.expanded then
@@ -193,6 +223,7 @@ function M.open(root)
   if root and root ~= "" then
     if root ~= _root then
       _expanded = {}
+      _root_expanded = true
     end
     _root = root
   elseif not _root then

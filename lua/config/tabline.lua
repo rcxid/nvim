@@ -55,9 +55,9 @@ local function tree_offset_prefix()
   if w <= 0 then
     return ""
   end
-  local title = tree.root_name and (" " .. tree.root_name()) or ""
+  local title = " Explorer"
   local padded = escape_statusline(pad_to_width(title, w))
-  return "%#Title#" .. padded .. "%#WinSeparator#│"
+  return "%#Normal#" .. padded .. "%#WinSeparator#│"
 end
 
 function M.render()
