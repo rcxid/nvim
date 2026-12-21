@@ -24,7 +24,7 @@
 ```toml
 # 根 Cargo.toml
 [workspace.dependencies]
-mlua = { version = "0.12.2", features = ["luajit", "module"] }
+mlua = { version = "0.12.3", features = ["luajit", "module"] }
 nvim_comment = { path = "crates/comment" }
 nvim_core_types = { path = "crates/core" }
 serde = { version = "1.0.230", features = ["derive"] }
