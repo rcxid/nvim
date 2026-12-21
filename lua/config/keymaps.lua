@@ -23,6 +23,9 @@ end
 
 -- Register schema-driven actions and bind keymaps from settings.toml + defaults.
 settings.register_action("comment.toggle_line", comment_toggle_action)
+settings.register_action("tree.toggle", function()
+  require("config.tree").toggle()
+end)
 settings.reload()
 
 -- Fallback Vim-style mappings & user commands.
@@ -41,3 +44,7 @@ end, { desc = "Reload nvim_core settings.toml and reapply keymaps" })
 vim.api.nvim_create_user_command("NvimCoreSettings", function()
   require("config.settings_ui").toggle()
 end, { desc = "Open nvim_core Settings UI" })
+
+vim.api.nvim_create_user_command("NvimCoreTree", function()
+  require("config.tree").toggle()
+end, { desc = "Toggle nvim_core project file tree" })

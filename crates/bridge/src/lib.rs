@@ -2,6 +2,7 @@ mod comment;
 mod debug;
 mod session;
 mod settings;
+mod tree;
 
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
@@ -32,6 +33,11 @@ pub(crate) const MODULES: &[ModuleEntry] = &[
         name: "settings",
         build: settings::build,
         schema: None,
+    },
+    ModuleEntry {
+        name: "tree",
+        build: tree::build,
+        schema: Some(nvim_tree::plugin_spec),
     },
 ];
 

@@ -171,6 +171,7 @@ dependencies = [
  "nvim_comment",
  "nvim_core_types",
  "nvim_session",
+ "nvim_tree",
 ]
 
 [[package]]
@@ -184,6 +185,13 @@ dependencies = [
 
 [[package]]
 name = "nvim_session"
+version = "0.1.0"
+dependencies = [
+ "nvim_core_types",
+]
+
+[[package]]
+name = "nvim_tree"
 version = "0.1.0"
 dependencies = [
  "nvim_core_types",

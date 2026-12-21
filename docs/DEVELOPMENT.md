@@ -157,7 +157,27 @@ pad_space = true
 
 ---
 
-## 9. 关键技术注意点
+## 9. `tree` 插件规划（v1）
+
+IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏 UI + Settings Schema** 架构。
+
+- **Rust 侧（`crates/tree`）**：
+  - 声明 `plugin_spec()`，自动接入 `:NvimCoreSettings`：
+    - `toggle`（`Keymap`，`modes: ["n"]`，默认 `["<leader>e"]`）
+    - `width`（`Int`，`min: 18`、`max: 80`，默认 `30`）
+    - `show_hidden`（`Bool`，默认 `false`）
+  - 使用 `std::fs` 实现跨平台目录扫描与排序（目录在前、文件在后、忽略大小写按名称字典序），根据 `expanded_dirs` 输出扁平树节点列表 `{ path, name, depth, is_dir, expanded }`。
+- **Bridge 侧（`crates/bridge/src/tree.rs`）**：
+  - 新增 `tree.rs` 并在 `MODULES` 注册表中追加 1 项，自动获得懒加载与 Settings Schema。
+- **Lua 侧（`lua/config/tree.lua`）**：
+  - 左侧固定垂直分屏侧边栏（`topleft vsplit`，`winfixwidth = true`），高亮跟随当前主题。
+  - 按键：`<CR>` / `l` 展开折叠或打开文件、`h` 折叠或跳父目录、`H` 临时切换隐藏文件、`R` 刷新、`q` 关闭。
+  - 命令：`:NvimCoreTree`（切换打开/关闭）。
+- **后续 v2 可扩展**：文件增删改重命名、`.gitignore` 过滤、Git 状态着色。
+
+---
+
+## 10. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings.schemas_json()` 均直接复用该表，新增插件只需追加 1 项即可自动接入懒加载与 Settings UI。
 2. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
@@ -165,7 +185,7 @@ pad_space = true
 
 ---
 
-## 10. 分阶段路线图
+## 11. 分阶段路线图
 
 - **Phase 1：工程骨架与链路验证（已完成）**
   - 初始化 `.gitignore`、`Cargo.toml` Workspace（Rust 2024、`crates/*`）、`crates/core`、`crates/bridge`、`crates/comment`
@@ -178,8 +198,9 @@ pad_space = true
   - 将 `comment` 接入 `PluginSpec` 与 action 注册
   - 实现 `lua/ui/split_float.lua` 极简双栏浮窗原语与 `lua/config/settings_ui.lua`（含键位重绑与冲突检测）
 - **Phase 3：更多业务插件与能力扩展（进行中）**
-  - **Step 3A（当前）**：开发 `crates/session`（会话记忆插件 v1）并接入 Settings Schema
+  - **Step 3A（已完成）**：开发 `crates/session`（会话记忆插件 v1）并接入 Settings Schema
+  - **Step 3B（当前）**：开发 `crates/tree`（左侧项目文件树 v1）并接入 Settings Schema
   - 在 `crates/core` 中引入共享异步任务/线程通知机制
-  - 开发 `crates/tree`（项目树）、`crates/git` 及其他插件，并统一接入 Settings Schema
+  - 开发 `crates/git` 及其他插件，并统一接入 Settings Schema
 - **Phase 4：跨平台验证**
   - 在 Linux 与 Windows 环境验证构建脚本与 `mlua` 链接流程
