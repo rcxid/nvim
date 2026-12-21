@@ -18,6 +18,15 @@ pub struct MatchItem {
     pub score: i32,
 }
 
+/// A single matched line returned by `grep_files`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrepItem {
+    pub rel_path: String,
+    pub line: usize,
+    pub col: usize,
+    pub text: String,
+}
+
 /// Result of reading a file preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewContent {
@@ -39,6 +48,15 @@ pub fn plugin_spec() -> PluginSpec {
                     modes: vec!["n".into()],
                 },
                 default: SettingValue::StringList(vec!["<leader>ff".into()]),
+            },
+            SettingItem {
+                key: "grep".into(),
+                label: "Live grep".into(),
+                description: "Search file contents across the project with line preview.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>fg".into()]),
             },
             SettingItem {
                 key: "max_results".into(),
@@ -270,6 +288,56 @@ fn is_binary_sample(sample: &[u8]) -> bool {
     }
 }
 
+/// Search file contents across `files` under `root` for case-insensitive substring `query`.
+/// Skips binary/non-UTF-8 files and stops early once `max_results` hits are collected.
+pub fn grep_files(root: &str, files: &[String], query: &str, max_results: usize) -> Vec<GrepItem> {
+    let q = query.trim();
+    if q.is_empty() || max_results == 0 {
+        return Vec::new();
+    }
+
+    let q_lower = q.to_lowercase();
+    let root_path = Path::new(root);
+    let mut results = Vec::new();
+
+    'outer: for rel in files {
+        let abs = root_path.join(rel);
+        let Ok(mut probe) = File::open(&abs) else {
+            continue;
+        };
+        let mut buf = [0u8; 8192];
+        let Ok(n) = probe.read(&mut buf) else {
+            continue;
+        };
+        if is_binary_sample(&buf[..n]) {
+            continue;
+        }
+
+        let Ok(file) = File::open(&abs) else {
+            continue;
+        };
+        let reader = BufReader::new(file);
+        for (idx, line_res) in reader.lines().enumerate() {
+            let Ok(line_text) = line_res else {
+                break; // stop reading non-UTF-8 file
+            };
+            if let Some(byte_pos) = line_text.to_lowercase().find(&q_lower) {
+                results.push(GrepItem {
+                    rel_path: rel.clone(),
+                    line: idx + 1,
+                    col: byte_pos + 1,
+                    text: line_text,
+                });
+                if results.len() >= max_results {
+                    break 'outer;
+                }
+            }
+        }
+    }
+
+    results
+}
+
 /// Read up to `max_lines` lines from `path` for preview rendering.
 /// When `skip_binary` is true, inspects the first 8 KiB and returns `PreviewContent::Binary`
 /// for NUL-containing or invalid UTF-8 files.
@@ -333,6 +401,7 @@ mod tests {
             keys,
             vec![
                 "files",
+                "grep",
                 "max_results",
                 "preview_lines",
                 "show_hidden",
@@ -397,6 +466,28 @@ mod tests {
             text_res,
             PreviewContent::Text(vec!["hello".into(), "world".into()])
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn grep_files_finds_case_insensitive_matches_and_skips_binary() {
+        let root = temp_dir("grep");
+        fs::write(root.join("a.txt"), "Hello World\nsecond line\nhello rust\n").unwrap();
+        fs::write(root.join("b.bin"), b"hello\0world").unwrap();
+
+        let files = vec!["a.txt".to_string(), "b.bin".to_string()];
+        let hits = grep_files(&root.to_string_lossy(), &files, "HELLO", 10);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].rel_path, "a.txt");
+        assert_eq!(hits[0].line, 1);
+        assert_eq!(hits[0].col, 1);
+        assert_eq!(hits[1].line, 3);
+
+        let capped = grep_files(&root.to_string_lossy(), &files, "hello", 1);
+        assert_eq!(capped.len(), 1);
+
+        assert!(grep_files(&root.to_string_lossy(), &files, "   ", 10).is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

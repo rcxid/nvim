@@ -257,19 +257,23 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 - **Rust 侧（`crates/finder`）**：
   - 声明 `plugin_spec()`，自动接入 `:NvimCoreSettings`：
     - `files`（`Keymap`，`modes: ["n"]`，默认 `["<leader>ff"]`）：打开模糊文件搜索。
+    - `grep`（`Keymap`，`modes: ["n"]`，默认 `["<leader>fg"]`）：打开全局内容搜索。
     - `max_results`（`Int`，`min: 10`、`max: 500`，默认 `100`）：最多显示的匹配结果数。
     - `preview_lines`（`Int`，`min: 20`、`max: 500`，默认 `200`）：右侧预览最多读取的行数。
     - `show_hidden`（`Bool`，默认 `false`）：是否包含隐藏文件（始终跳过 `.git`、`target`、`node_modules`）。
+    - `skip_binary`（`Bool`，默认 `true`）：跳过二进制/非 UTF-8 文件预览。
   - 使用**显式栈迭代 DFS**（严格禁止递归）收集项目文件相对路径。
   - 实现轻量模糊匹配打分（大小写不敏感子序列匹配，对前缀、连续命中、路径分隔边界与文件名命中加分），按 `(score desc, len asc, path asc)` 排序。
-  - 打开浮窗时扫描一次磁盘文件列表，输入查询词时纯内存即时过滤，避免重复 IO。
+  - 实现 `grep_files` 逐行大小写不敏感内容搜索（自动跳过二进制文件，达到 `max_results` 立即停止）。
+  - 打开浮窗时扫描一次磁盘文件列表，输入查询词时纯内存/流式即时过滤。
 - **Bridge 侧（`crates/bridge/src/finder.rs`）**：
-  - 沿用方案 A，暴露 `collect`、`match_files`、`preview`，并在 `MODULES` 注册表中追加 `finder`。
+  - 沿用方案 A，暴露 `collect`、`match_files`、`grep_files`、`preview`，并在 `MODULES` 注册表中追加 `finder`。
 - **Lua 侧（`lua/config/finder.lua`）**：
   - 复用 `split_float.lua`（左栏匹配结果列表 + 右栏语法高亮预览），上方挂 1 行输入框支持实时过滤。
+  - 内容搜索模式下右侧预览自动滚动并高亮命中行，`<CR>` 打开文件后直接跳到对应 `line, col`。
   - 按键：输入即过滤、`<C-n>`/`<C-p>`/`<Down>`/`<Up>` 上下选择、`<CR>` 在主编辑窗口打开、`<Esc>`/`<C-c>` 关闭。
-  - 命令：`:NvimCoreFinderFiles`。
-- **后续 v2 可扩展**：全局内容搜索（`grep`）、匹配字符高亮、`.gitignore` 过滤。
+  - 命令：`:NvimCoreFinderFiles`、`:NvimCoreFinderGrep`。
+- **后续 v3 可扩展**：匹配字符高亮、`.gitignore` 过滤、正则搜索。
 
 ---
 

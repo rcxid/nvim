@@ -1,4 +1,4 @@
--- Fuzzy file finder with live dual-pane preview powered by nvim_core.finder.
+-- Fuzzy file finder & live grep with dual-pane preview powered by nvim_core.finder.
 
 local settings = require("config.settings")
 local split_float = require("ui.split_float")
@@ -9,6 +9,7 @@ local _ui = nil
 local _prompt_win = nil
 local _prompt_buf = nil
 local _root = nil
+local _mode = "files" -- "files" | "grep"
 local _all_files = {}
 local _matches = {}
 local _selected = 1
@@ -55,7 +56,7 @@ local function find_editor_win()
   return nil
 end
 
-local function open_in_editor(path)
+local function open_in_editor(path, line, col)
   local target = find_editor_win()
   if target then
     vim.api.nvim_set_current_win(target)
@@ -63,6 +64,13 @@ local function open_in_editor(path)
     vim.cmd("rightbelow vsplit")
   end
   vim.cmd("edit " .. vim.fn.fnameescape(path))
+  if line and line > 0 then
+    local max_line = vim.api.nvim_buf_line_count(0)
+    local target_line = math.min(line, max_line)
+    local target_col = math.max((col or 1) - 1, 0)
+    pcall(vim.api.nvim_win_set_cursor, 0, { target_line, target_col })
+    vim.cmd("normal! zz")
+  end
 end
 
 local function detect_filetype(path)
@@ -84,7 +92,7 @@ local function render_preview()
 
   local match = current_match()
   if not match then
-    local msg = "No matching files."
+    local msg = _mode == "grep" and "Type to search file contents." or "No matching files."
     vim.bo[_ui.right_buf].filetype = ""
     _ui.set_lines("right", { msg }, {
       { line = 0, col_start = 0, col_end = #msg, group = "Comment" },
@@ -93,7 +101,12 @@ local function render_preview()
   end
 
   local abs_path = vim.fs.joinpath(_root, match.rel_path)
-  local ok, result = pcall(core_finder().preview, abs_path, effective_preview_lines(), effective_skip_binary())
+  local max_lines = effective_preview_lines()
+  if _mode == "grep" and match.line and match.line > max_lines then
+    max_lines = match.line + 50
+  end
+
+  local ok, result = pcall(core_finder().preview, abs_path, max_lines, effective_skip_binary())
   if not ok then
     local err_lines = vim.split("Preview error: " .. tostring(result), "\n", { plain = true })
     vim.bo[_ui.right_buf].filetype = ""
@@ -122,8 +135,23 @@ local function render_preview()
     return
   end
 
-  _ui.set_lines("right", lines, nil)
+  local hls = nil
+  if _mode == "grep" and match.line and match.line >= 1 and match.line <= #lines then
+    local row = match.line - 1
+    hls = {
+      { line = row, col_start = 0, col_end = #lines[match.line], group = "Search" },
+    }
+  end
+
+  _ui.set_lines("right", lines, hls)
   vim.bo[_ui.right_buf].filetype = detect_filetype(abs_path)
+
+  if _mode == "grep" and match.line and match.line >= 1 and match.line <= #lines then
+    pcall(vim.api.nvim_win_set_cursor, _ui.right_win, { match.line, 0 })
+    vim.api.nvim_win_call(_ui.right_win, function()
+      vim.cmd("normal! zz")
+    end)
+  end
 end
 
 local function render_results()
@@ -132,7 +160,7 @@ local function render_results()
   end
 
   if #_matches == 0 then
-    local msg = "(no matches)"
+    local msg = _mode == "grep" and "(no content matches)" or "(no matches)"
     _ui.set_lines("left", { msg }, {
       { line = 0, col_start = 0, col_end = #msg, group = "Comment" },
     })
@@ -143,12 +171,22 @@ local function render_results()
 
   local lines = {}
   local hls = {}
-  for idx, item in ipairs(_matches) do
-    local text = " " .. item.rel_path
-    table.insert(lines, text)
-    local slash = item.rel_path:match("^.*()/")
-    if slash and slash > 1 then
-      table.insert(hls, { line = idx - 1, col_start = 1, col_end = slash + 1, group = "Comment" })
+  if _mode == "grep" then
+    for idx, item in ipairs(_matches) do
+      local loc = string.format("%s:%d", item.rel_path, item.line)
+      local snippet = vim.trim(item.text or "")
+      local line_text = string.format(" %s  %s", loc, snippet)
+      table.insert(lines, line_text)
+      table.insert(hls, { line = idx - 1, col_start = 1, col_end = 1 + #loc, group = "Comment" })
+    end
+  else
+    for idx, item in ipairs(_matches) do
+      local text = " " .. item.rel_path
+      table.insert(lines, text)
+      local slash = item.rel_path:match("^.*()/")
+      if slash and slash > 1 then
+        table.insert(hls, { line = idx - 1, col_start = 1, col_end = slash + 1, group = "Comment" })
+      end
     end
   end
 
@@ -162,7 +200,11 @@ function M.set_query(query)
   if not _ui or not _ui.is_open() then
     return
   end
-  _matches = core_finder().match_files(_all_files, query or "", effective_max_results())
+  if _mode == "grep" then
+    _matches = core_finder().grep_files(_root, _all_files, query or "", effective_max_results())
+  else
+    _matches = core_finder().match_files(_all_files, query or "", effective_max_results())
+  end
   _selected = 1
   render_results()
 end
@@ -212,11 +254,13 @@ function M.open_selected()
     return
   end
   local abs_path = vim.fs.joinpath(_root, match.rel_path)
+  local line = match.line
+  local col = match.col
   M.close()
-  open_in_editor(abs_path)
+  open_in_editor(abs_path, line, col)
 end
 
-local function open_prompt_above_left()
+local function open_prompt_above_left(title)
   local left_cfg = vim.api.nvim_win_get_config(_ui.left_win)
   local row = math.max(left_cfg.row - 3, 0)
 
@@ -233,7 +277,7 @@ local function open_prompt_above_left()
     height = 1,
     style = "minimal",
     border = "rounded",
-    title = " Find Files ",
+    title = " " .. title .. " ",
     title_pos = "left",
   })
   vim.wo[pwin].winhighlight = "NormalFloat:Normal,FloatBorder:Normal,FloatTitle:Title"
@@ -280,12 +324,13 @@ local function open_prompt_above_left()
   })
 end
 
-function M.find_files(root)
+local function open_mode(mode, title, root)
   if _ui and _ui.is_open() then
     M.close()
     return
   end
 
+  _mode = mode
   _root = (root and root ~= "") and root or vim.fn.getcwd()
   _all_files = core_finder().collect(_root, effective_show_hidden())
 
@@ -308,9 +353,17 @@ function M.find_files(root)
     vim.api.nvim_win_set_config(win, cfg)
   end
 
-  open_prompt_above_left()
+  open_prompt_above_left(title)
   M.set_query("")
   vim.cmd("startinsert")
+end
+
+function M.find_files(root)
+  open_mode("files", "Find Files", root)
+end
+
+function M.live_grep(root)
+  open_mode("grep", "Live Grep", root)
 end
 
 return M

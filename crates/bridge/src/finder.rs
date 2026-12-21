@@ -29,6 +29,25 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
 
     tbl.set(
+        "grep_files",
+        lua.create_function(
+            |lua, (root, files, query, max_results): (String, Vec<String>, String, usize)| {
+                let matches = nvim_finder::grep_files(&root, &files, &query, max_results);
+                let out = lua.create_table_with_capacity(matches.len(), 0)?;
+                for (idx, item) in matches.into_iter().enumerate() {
+                    let row = lua.create_table_with_capacity(0, 4)?;
+                    row.set("rel_path", item.rel_path)?;
+                    row.set("line", item.line)?;
+                    row.set("col", item.col)?;
+                    row.set("text", item.text)?;
+                    out.set(idx + 1, row)?;
+                }
+                Ok(out)
+            },
+        )?,
+    )?;
+
+    tbl.set(
         "preview",
         lua.create_function(
             |lua, (path, max_lines, skip_binary): (String, usize, Option<bool>)| {
