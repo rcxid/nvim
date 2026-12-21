@@ -1,6 +1,7 @@
 mod comment;
 mod debug;
 mod git;
+mod scratch;
 mod session;
 mod settings;
 mod tree;
@@ -29,6 +30,11 @@ pub(crate) const MODULES: &[ModuleEntry] = &[
         name: "git",
         build: git::build,
         schema: None,
+    },
+    ModuleEntry {
+        name: "scratch",
+        build: scratch::build,
+        schema: Some(nvim_scratch::plugin_spec),
     },
     ModuleEntry {
         name: "session",

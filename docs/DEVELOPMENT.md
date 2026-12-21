@@ -209,7 +209,48 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 12. 关键技术注意点
+## 12. `scratch` 插件规划（v1）
+
+统一管理持久化磁盘临时文件（非 scratch buffer），方便随手记录片段、草稿、实验代码或排查日志，并直接复用 `lua/ui/split_float.lua` 实现**左侧文件列表 + 右侧实时预览**。
+
+- **存储路径**：`stdpath("data")/nvim_core/scratch/`（真实磁盘文件，可跨会话保留，不污染任何项目仓库）。
+- **命名与文件类型记忆**：
+  - 新建时先弹出 `vim.ui.select` 选择文件类型（来自配置项 `file_types`，末尾附带 `+ Custom...` 选项）；
+  - 选择 `+ Custom...` 后通过 `vim.ui.input` 输入自定义扩展名（如 `sql`、`py`、`sh`，自动去前导 `.` 与空白并规范为小写）；若是新类型，**自动追加到 `file_types` 并持久化到 `settings.toml`**，下次新建自动出现在可选列表；
+  - 选好类型后输入文件名（如 `todo` 或 `test.rs`）；若留空直接回车，自动生成时间戳文件名（如 `scratch-20261221-224600.<ext>`）；若无扩展名则补上所选扩展名；
+  - 对非法路径字符与 `..` 做安全校验，防止越出 `scratch/` 目录。
+- **Rust 侧（`crates/scratch` & `crates/core`）**：
+  - `crates/core` 的 `SettingKind` 补充 `StringList` 变体（复用已有的 `SettingValue::StringList`），以便在 TOML 中原生存储字符串数组并在 Settings UI 中通过逗号分隔编辑。
+  - 声明 `plugin_spec()`，自动接入 `:NvimCoreSettings`：
+    - `new`（`Keymap`，`modes: ["n"]`，默认 `["<leader>sn"]`）：快速新建并打开临时文件。
+    - `list`（`Keymap`，`modes: ["n"]`，默认 `["<leader>sl"]`）：打开临时文件双栏列表/预览浮窗。
+    - `default_ext`（`String`，默认 `"md"`）：默认值/兜底扩展名。
+    - `file_types`（`StringList`，默认 `["md", "txt", "lua", "rs", "json", "toml"]`）：可选文件类型列表，用户新输入的类型会自动追加保存。
+    - `preview_lines`（`Int`，`min: 20`、`max: 500`，默认 `200`）：右侧预览最多读取的行数。
+  - 提供纯 Rust 文件管理逻辑（零新增外部依赖，使用 `std::fs`）：
+    - `create_file(dir, name_or_empty, default_ext)`：创建目录与空文件并返回路径（避免覆盖已有同名文件时给出清晰错误）。
+    - `list_files(dir)`：按**最近修改时间倒序**返回文件元数据 `{ path, name, size, modified_secs }`。
+    - `read_preview(path, max_lines)`：读取前 `max_lines` 行用于右侧预览（限制体积，避免大文件卡顿）。
+    - `delete_file(dir, path)`：校验在 `dir` 内后删除。
+- **Bridge 侧（`crates/bridge/src/scratch.rs`）**：
+  - 沿用方案 A，新增 `scratch.rs` 并在 `MODULES` 注册表中追加 `scratch`（含 `schema: Some(nvim_scratch::plugin_spec)`），自动获得懒加载与 Settings Schema。
+- **Lua 侧（`lua/config/scratch.lua`）**：
+  - **快速新建**：`vim.ui.select` 选择 `file_types`（或选 `+ Custom...` 输入新类型并自动回写 `settings.toml`）→ `vim.ui.input` 输入文件名（留空则用时间戳命名）→ 调用 Rust 创建文件 → 在主编辑窗口打开（注意避开 `tree` 等侧边栏）。
+  - **列表与预览浮窗**：直接复用 `lua/ui/split_float.lua`：
+    - 左侧：显示所有临时文件（文件名 + 大小/时间摘要），光标移动（`CursorMoved`）自动刷新右侧预览。
+    - 右侧：实时展示当前选中文件的前 `preview_lines` 行内容（并按扩展名设置 `filetype`，享受语法高亮）。
+    - 按键：
+      - `<CR>`：关闭浮窗并在主编辑窗口打开选中文件
+      - `n`：在列表内直接新建临时文件并刷新
+      - `d`：二次确认后删除选中临时文件并刷新列表
+      - `r`：重命名选中临时文件（后续 v2 或顺手支持）
+      - `q` / `<Esc>`：关闭浮窗
+  - 命令：`:NvimCoreScratchNew`、`:NvimCoreScratchList`。
+- **后续 v2 可扩展**：按扩展名/内容搜索过滤、重命名、清理过期临时文件、固定/星标常用草稿。
+
+---
+
+## 13. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings.schemas_json()` 均直接复用该表，新增插件只需追加 1 项即可自动接入懒加载与 Settings UI。
 2. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
@@ -217,7 +258,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 13. 分阶段路线图
+## 14. 分阶段路线图
 
 - **Phase 1：工程骨架与链路验证（已完成）**
   - 初始化 `.gitignore`、`Cargo.toml` Workspace（Rust 2024、`crates/*`）、`crates/core`、`crates/bridge`、`crates/comment`
@@ -232,7 +273,8 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 - **Phase 3：更多业务插件与能力扩展（进行中）**
   - **Step 3A（已完成）**：开发 `crates/session`（会话记忆插件 v1）并接入 Settings Schema
   - **Step 3B（已完成）**：开发 `crates/tree`（左侧项目文件树 v1）并接入 Settings Schema
-  - **Step 3C（当前）**：开发 `crates/git` v1（状态解析 + 目录冒泡 + 集成进 `tree`）
+  - **Step 3C（已完成）**：开发 `crates/git` v1（状态解析 + 目录冒泡 + 集成进 `tree`）
+  - **Step 3D（规划中）**：开发 `crates/scratch` v1（持久化临时文件管理 + 双栏列表/预览浮窗）
   - 在 `crates/core` 中引入共享异步任务/线程通知机制（按需将大仓库 `git status` 移至后台线程）
 - **Phase 4：跨平台验证**
   - 在 Linux 与 Windows 环境验证构建脚本与 `mlua` 链接流程

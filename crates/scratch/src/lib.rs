@@ -1,0 +1,302 @@
+//! Persistent scratch file manager and Settings schema for `nvim_core`.
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{BufRead, BufReader},
+    path::{Component, Path},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
+
+/// Metadata for a single managed scratch file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScratchFile {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub modified_secs: u64,
+}
+
+/// Returns the settings schema declared by the `scratch` plugin.
+pub fn plugin_spec() -> PluginSpec {
+    PluginSpec {
+        id: "scratch".into(),
+        name: "Scratch".into(),
+        settings: vec![
+            SettingItem {
+                key: "new".into(),
+                label: "New scratch file".into(),
+                description: "Pick a file type (or add a custom one) and create a new scratch file."
+                    .into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>sn".into()]),
+            },
+            SettingItem {
+                key: "list".into(),
+                label: "List scratch files".into(),
+                description: "Open the dual-pane scratch file list and preview window.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>sl".into()]),
+            },
+            SettingItem {
+                key: "default_ext".into(),
+                label: "Default extension".into(),
+                description: "Fallback file extension when creating scratch files.".into(),
+                kind: SettingKind::String,
+                default: SettingValue::String("md".into()),
+            },
+            SettingItem {
+                key: "file_types".into(),
+                label: "File types".into(),
+                description:
+                    "Selectable file extensions when creating a scratch file. Custom entries are appended automatically."
+                        .into(),
+                kind: SettingKind::StringList,
+                default: SettingValue::StringList(vec![
+                    "md".into(),
+                    "txt".into(),
+                    "lua".into(),
+                    "rs".into(),
+                    "json".into(),
+                    "toml".into(),
+                ]),
+            },
+            SettingItem {
+                key: "preview_lines".into(),
+                label: "Preview lines".into(),
+                description: "Maximum number of lines loaded in the right-hand preview pane."
+                    .into(),
+                kind: SettingKind::Int {
+                    min: Some(20),
+                    max: Some(500),
+                },
+                default: SettingValue::Int(200),
+            },
+        ],
+    }
+}
+
+/// Normalize a file extension string (trim whitespace, strip leading dots, lowercase).
+pub fn normalize_ext(ext: &str) -> Result<String, String> {
+    let cleaned = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    if cleaned.is_empty() {
+        return Err("file extension cannot be empty".into());
+    }
+    if cleaned
+        .chars()
+        .any(|c| c == '/' || c == '\\' || c == ':' || c == '\0' || c.is_whitespace())
+    {
+        return Err(format!("invalid file extension: {ext}"));
+    }
+    Ok(cleaned)
+}
+
+fn validate_file_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("file name cannot be empty".into());
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
+        return Err(format!(
+            "file name must not contain path separators: {trimmed}"
+        ));
+    }
+    let path = Path::new(trimmed);
+    let mut parts = path.components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(_)), None) => Ok(trimmed.to_string()),
+        _ => Err(format!("invalid file name: {trimmed}")),
+    }
+}
+
+fn timestamp_name(ext: &str) -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("scratch-{secs}.{ext}")
+}
+
+/// Create a new scratch file inside `dir`.
+///
+/// - If `name_or_empty` is blank, generates a timestamp-based filename with `ext`.
+/// - If `name_or_empty` has no extension, appends `.{ext}`.
+/// - Rejects path separators, `..`, and overwriting existing files.
+pub fn create_file(dir: &str, name_or_empty: &str, ext: &str) -> Result<String, String> {
+    let safe_ext = normalize_ext(ext)?;
+    let root = Path::new(dir);
+    fs::create_dir_all(root).map_err(|e| format!("failed to create scratch directory: {e}"))?;
+
+    let raw_name = name_or_empty.trim();
+    let final_name = if raw_name.is_empty() {
+        let candidate = timestamp_name(&safe_ext);
+        if root.join(&candidate).exists() {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0);
+            format!("scratch-{nanos}.{safe_ext}")
+        } else {
+            candidate
+        }
+    } else {
+        let validated = validate_file_name(raw_name)?;
+        if Path::new(&validated).extension().is_some() {
+            validated
+        } else {
+            format!("{validated}.{safe_ext}")
+        }
+    };
+
+    let full_path = root.join(&final_name);
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&full_path)
+        .map_err(|e| format!("failed to create scratch file {}: {e}", full_path.display()))?;
+
+    Ok(full_path.to_string_lossy().to_string())
+}
+
+/// List all regular files inside `dir`, sorted by most recently modified first.
+pub fn list_files(dir: &str) -> Vec<ScratchFile> {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+
+    let mut files = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let modified_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        files.push(ScratchFile {
+            path: path.to_string_lossy().to_string(),
+            name,
+            size: meta.len(),
+            modified_secs,
+        });
+    }
+
+    files.sort_by(|a, b| {
+        b.modified_secs
+            .cmp(&a.modified_secs)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    files
+}
+
+/// Read up to `max_lines` lines from `path` for preview rendering.
+pub fn read_preview(path: &str, max_lines: usize) -> Result<Vec<String>, String> {
+    let file = File::open(path).map_err(|e| format!("failed to open preview file: {e}"))?;
+    let reader = BufReader::new(file);
+    let mut lines = Vec::new();
+    for line in reader.lines().take(max_lines) {
+        match line {
+            Ok(text) => lines.push(text),
+            Err(e) => return Err(format!("failed to read preview line: {e}")),
+        }
+    }
+    Ok(lines)
+}
+
+/// Delete a scratch file only if it resolves strictly inside `dir`.
+pub fn delete_file(dir: &str, target: &str) -> Result<(), String> {
+    let root = fs::canonicalize(dir).map_err(|e| format!("invalid scratch directory: {e}"))?;
+    let file_path = fs::canonicalize(target).map_err(|e| format!("scratch file not found: {e}"))?;
+    if !file_path.starts_with(&root) || file_path == root {
+        return Err("refusing to delete file outside scratch directory".into());
+    }
+    let meta = fs::metadata(&file_path).map_err(|e| format!("failed to stat file: {e}"))?;
+    if !meta.is_file() {
+        return Err("target path is not a regular file".into());
+    }
+    fs::remove_file(&file_path).map_err(|e| format!("failed to delete scratch file: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("nvim_scratch_{label}_{nanos}"));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn plugin_spec_declares_scratch_settings() {
+        let spec = plugin_spec();
+        assert_eq!(spec.id, "scratch");
+        let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec!["new", "list", "default_ext", "file_types", "preview_lines"]
+        );
+    }
+
+    #[test]
+    fn normalize_ext_cleans_and_validates() {
+        assert_eq!(normalize_ext("  .SQL ").unwrap(), "sql");
+        assert_eq!(normalize_ext("rs").unwrap(), "rs");
+        assert!(normalize_ext("").is_err());
+        assert!(normalize_ext("a/b").is_err());
+    }
+
+    #[test]
+    fn create_list_preview_and_delete_round_trip() {
+        let dir = temp_dir("roundtrip");
+        let dir_str = dir.to_string_lossy().to_string();
+
+        let created = create_file(&dir_str, "note", "md").expect("create note.md");
+        assert!(created.ends_with("/note.md") || created.ends_with("\\note.md"));
+        assert!(
+            create_file(&dir_str, "note.md", "md").is_err(),
+            "no overwrite"
+        );
+
+        let auto_named = create_file(&dir_str, "", ".sql").expect("auto timestamp sql");
+        assert!(auto_named.ends_with(".sql"));
+
+        assert!(create_file(&dir_str, "../escape", "md").is_err());
+        assert!(create_file(&dir_str, "sub/file", "md").is_err());
+
+        fs::write(&created, "line1\nline2\nline3\n").unwrap();
+        let preview = read_preview(&created, 2).expect("preview");
+        assert_eq!(preview, vec!["line1", "line2"]);
+
+        let files = list_files(&dir_str);
+        assert_eq!(files.len(), 2);
+
+        delete_file(&dir_str, &created).expect("delete note.md");
+        assert_eq!(list_files(&dir_str).len(), 1);
+
+        let outside = temp_dir("outside").join("keep.txt");
+        fs::write(&outside, "keep").unwrap();
+        assert!(delete_file(&dir_str, &outside.to_string_lossy()).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(outside.parent().unwrap());
+    }
+}

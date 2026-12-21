@@ -287,6 +287,17 @@ function M.edit_current()
       end
       apply(parse_keymap_input(input))
     end)
+  elseif ktype == "string_list" then
+    local default_str = format_value(current, item.kind)
+    vim.ui.input({
+      prompt = spec.id .. "." .. item.key .. " (comma-separated): ",
+      default = default_str,
+    }, function(input)
+      if input == nil then
+        return
+      end
+      apply(parse_keymap_input(input))
+    end)
   end
 end
 

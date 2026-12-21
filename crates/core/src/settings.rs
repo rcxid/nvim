@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub enum SettingKind {
     Bool,
     String,
+    StringList,
     Int { min: Option<i64>, max: Option<i64> },
     Enum { options: Vec<String> },
     Keymap { modes: Vec<String> },
