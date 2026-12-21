@@ -122,7 +122,7 @@ fn create_scratch_buf(lua: &Lua) -> LuaResult<i64> {
     Ok(buf)
 }
 
-fn open(lua: &Lua, opts_tbl: Option<LuaTable>) -> LuaResult<LuaTable> {
+pub(crate) fn open(lua: &Lua, opts_tbl: Option<LuaTable>) -> LuaResult<LuaTable> {
     let opts = LayoutOpts::from_lua(opts_tbl.as_ref())?;
     let on_close: Option<LuaFunction> = match opts_tbl {
         Some(ref t) => t.get("on_close")?,

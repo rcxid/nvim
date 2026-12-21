@@ -9,6 +9,8 @@ pub struct NvimApi {
     create_buf: LuaFunction,
     buf_is_valid: LuaFunction,
     buf_set_lines: LuaFunction,
+    buf_get_lines: LuaFunction,
+    buf_line_count: LuaFunction,
     buf_clear_namespace: LuaFunction,
     buf_set_extmark: LuaFunction,
     create_namespace: LuaFunction,
@@ -38,6 +40,7 @@ pub struct NvimApi {
     fn_fnamemodify: LuaFunction,
     fn_fnameescape: LuaFunction,
     fn_argc: LuaFunction,
+    filetype_match: LuaFunction,
 }
 
 impl NvimApi {
@@ -46,10 +49,13 @@ impl NvimApi {
         let api: LuaTable = vim.get("api")?;
         let vfn: LuaTable = vim.get("fn")?;
         let keymap: LuaTable = vim.get("keymap")?;
+        let filetype: LuaTable = vim.get("filetype")?;
         Ok(Self {
             create_buf: api.get("nvim_create_buf")?,
             buf_is_valid: api.get("nvim_buf_is_valid")?,
             buf_set_lines: api.get("nvim_buf_set_lines")?,
+            buf_get_lines: api.get("nvim_buf_get_lines")?,
+            buf_line_count: api.get("nvim_buf_line_count")?,
             buf_clear_namespace: api.get("nvim_buf_clear_namespace")?,
             buf_set_extmark: api.get("nvim_buf_set_extmark")?,
             create_namespace: api.get("nvim_create_namespace")?,
@@ -79,6 +85,7 @@ impl NvimApi {
             fn_fnamemodify: vfn.get("fnamemodify")?,
             fn_fnameescape: vfn.get("fnameescape")?,
             fn_argc: vfn.get("argc")?,
+            filetype_match: filetype.get("match")?,
         })
     }
 
@@ -100,6 +107,20 @@ impl NvimApi {
     ) -> LuaResult<()> {
         self.buf_set_lines
             .call((buf, start, end, strict_indexing, lines))
+    }
+
+    pub fn buf_get_lines(
+        &self,
+        buf: i64,
+        start: i64,
+        end: i64,
+        strict_indexing: bool,
+    ) -> LuaResult<Vec<String>> {
+        self.buf_get_lines.call((buf, start, end, strict_indexing))
+    }
+
+    pub fn buf_line_count(&self, buf: i64) -> LuaResult<i64> {
+        self.buf_line_count.call(buf)
     }
 
     pub fn buf_clear_namespace(
@@ -273,6 +294,41 @@ impl NvimApi {
 
     pub fn argc(&self) -> LuaResult<i64> {
         self.fn_argc.call(())
+    }
+
+    pub fn detect_filetype(&self, lua: &Lua, path: &str) -> LuaResult<String> {
+        let opts = lua.create_table_with_capacity(0, 1)?;
+        opts.set("filename", path)?;
+        let ft: Option<String> = self.filetype_match.call(opts)?;
+        Ok(ft.unwrap_or_default())
+    }
+
+    /// Open `path` in the main non-floating editor window, optionally jumping to 1-based `(line, col)`.
+    pub fn open_in_editor(
+        &self,
+        lua: &Lua,
+        path: &str,
+        line: Option<i64>,
+        col: Option<i64>,
+    ) -> LuaResult<()> {
+        if let Some(target) = self.find_editor_win(lua, None)? {
+            self.set_current_win(target)?;
+        } else {
+            self.cmd("rightbelow vsplit")?;
+        }
+        let escaped = self.fnameescape(path)?;
+        self.cmd(&format!("edit {escaped}"))?;
+
+        if let Some(l) = line.filter(|&l| l > 0) {
+            let win = self.get_current_win()?;
+            let buf = self.win_get_buf(win)?;
+            let max_line = self.buf_line_count(buf)?.max(1);
+            let target_line = l.min(max_line);
+            let target_col = col.unwrap_or(1).saturating_sub(1).max(0);
+            let _ = self.win_set_cursor(lua, win, target_line, target_col);
+            let _ = self.cmd("normal! zz");
+        }
+        Ok(())
     }
 
     /// Find the first non-floating, normal editor window (excluding `exclude_win` and `nvim_core_tree`).
