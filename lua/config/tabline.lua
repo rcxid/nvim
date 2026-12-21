@@ -38,9 +38,32 @@ function M.close(bufnr)
   vim.cmd("redrawtabline")
 end
 
+local function pad_to_width(text, width)
+  local display_w = vim.fn.strdisplaywidth(text)
+  if display_w >= width then
+    return vim.fn.strcharpart(text, 0, width)
+  end
+  return text .. string.rep(" ", width - display_w)
+end
+
+local function tree_offset_prefix()
+  local ok, tree = pcall(require, "config.tree")
+  if not ok or not tree.width then
+    return ""
+  end
+  local w = tree.width()
+  if w <= 0 then
+    return ""
+  end
+  local title = tree.root_name and (" " .. tree.root_name()) or ""
+  local padded = escape_statusline(pad_to_width(title, w))
+  return "%#Title#" .. padded .. "%#WinSeparator#│"
+end
+
 function M.render()
   local current = vim.api.nvim_get_current_buf()
   local parts = {}
+  local prefix = tree_offset_prefix()
 
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.bo[buf].buflisted and vim.bo[buf].buftype == "" then
@@ -61,10 +84,10 @@ function M.render()
   end
 
   if #parts == 0 then
-    return "%#TabLineFill#"
+    return prefix .. "%#TabLineFill#"
   end
 
-  return table.concat(parts, "") .. "%#TabLineFill#"
+  return prefix .. table.concat(parts, "") .. "%#TabLineFill#"
 end
 
 function M.setup()

@@ -73,16 +73,8 @@ function M.refresh()
   local lines = {}
   local hls = {}
 
-  local header = " " .. vim.fn.fnamemodify(root, ":t")
-  if header == " " then
-    header = " " .. root
-  end
-  table.insert(lines, header)
-  table.insert(hls, { line = 0, col_start = 0, col_end = #header, group = "Title" })
-  _nodes[1] = { path = root, name = header, depth = -1, is_dir = true, is_root = true }
-
   for _, node in ipairs(raw_nodes) do
-    local indent = string.rep("  ", node.depth + 1)
+    local indent = string.rep("  ", node.depth)
     local prefix = node.is_dir and (node.expanded and "▾ " or "▸ ") or "  "
     local text = indent .. prefix .. node.name
     local row = #lines
@@ -170,6 +162,23 @@ function M.toggle_hidden()
   M.refresh()
 end
 
+function M.is_open()
+  return is_open()
+end
+
+function M.width()
+  if not is_open() then
+    return 0
+  end
+  return vim.api.nvim_win_get_width(_win)
+end
+
+function M.root_name()
+  local root = _root or vim.fn.getcwd()
+  local name = vim.fn.fnamemodify(root, ":t")
+  return (name and name ~= "") and name or root
+end
+
 function M.close()
   if _win and vim.api.nvim_win_is_valid(_win) then
     pcall(vim.api.nvim_win_close, _win, true)
@@ -177,6 +186,7 @@ function M.close()
   _win = nil
   _buf = nil
   _nodes = {}
+  vim.cmd("redrawtabline")
 end
 
 function M.open(root)
@@ -234,11 +244,15 @@ function M.open(root)
         _win = nil
         _buf = nil
         _nodes = {}
+        vim.schedule(function()
+          vim.cmd("redrawtabline")
+        end)
       end
     end,
   })
 
   M.refresh()
+  vim.cmd("redrawtabline")
 end
 
 function M.toggle()
