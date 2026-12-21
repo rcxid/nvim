@@ -1,5 +1,6 @@
 mod comment;
 mod debug;
+mod git;
 mod session;
 mod settings;
 mod tree;
@@ -22,6 +23,11 @@ pub(crate) const MODULES: &[ModuleEntry] = &[
     ModuleEntry {
         name: "debug",
         build: debug::build,
+        schema: None,
+    },
+    ModuleEntry {
+        name: "git",
+        build: git::build,
         schema: None,
     },
     ModuleEntry {

@@ -25,6 +25,22 @@ local function effective_show_hidden()
   return val == true
 end
 
+local function effective_git_status()
+  local val = settings.get("tree", "git_status")
+  return val ~= false
+end
+
+local function git_hl_group(status)
+  if status == "M" then
+    return "DiagnosticWarn"
+  elseif status == "A" or status == "?" then
+    return "DiagnosticOk"
+  elseif status == "D" or status == "U" then
+    return "DiagnosticError"
+  end
+  return nil
+end
+
 local function effective_width()
   local val = settings.get("tree", "width")
   if type(val) ~= "number" or val < 18 then
@@ -68,7 +84,7 @@ function M.refresh()
   _root = root
   local prev_line = vim.api.nvim_win_get_cursor(_win)[1]
 
-  local raw_nodes = core_tree().list(root, expanded_list(), effective_show_hidden())
+  local raw_nodes = core_tree().list(root, expanded_list(), effective_show_hidden(), effective_git_status())
   _nodes = {}
 
   local lines = {}
@@ -92,11 +108,19 @@ function M.refresh()
     for _, node in ipairs(raw_nodes) do
       local indent = string.rep("  ", node.depth + 1)
       local prefix = node.is_dir and (node.expanded and "▾ " or "▸ ") or "  "
-      local text = indent .. prefix .. node.name
+      local base = indent .. prefix .. node.name
+      local status = node.git_status
+      local text = status and (base .. " " .. status) or base
       local row = #lines
       table.insert(lines, text)
+      local git_hl = status and git_hl_group(status) or nil
       if node.is_dir then
-        table.insert(hls, { line = row, col_start = #indent, col_end = #text, group = "Directory" })
+        table.insert(hls, { line = row, col_start = #indent, col_end = #base, group = "Directory" })
+      elseif git_hl then
+        table.insert(hls, { line = row, col_start = #indent + #prefix, col_end = #base, group = git_hl })
+      end
+      if git_hl and status then
+        table.insert(hls, { line = row, col_start = #base + 1, col_end = #text, group = git_hl })
       end
       _nodes[#lines] = node
     end
@@ -268,10 +292,23 @@ function M.open(root)
   vim.keymap.set("n", "R", M.refresh, map_opts)
   vim.keymap.set("n", "q", M.close, map_opts)
 
+  local augroup = vim.api.nvim_create_augroup("NvimCoreTree_" .. buf, { clear = true })
+
+  vim.api.nvim_create_autocmd("BufWritePost", {
+    group = augroup,
+    callback = function()
+      if is_open() then
+        M.refresh()
+      end
+    end,
+  })
+
   vim.api.nvim_create_autocmd("WinClosed", {
+    group = augroup,
     buffer = buf,
     callback = function(ev)
       if tonumber(ev.match) == _win then
+        pcall(vim.api.nvim_del_augroup_by_id, augroup)
         _win = nil
         _buf = nil
         _nodes = {}

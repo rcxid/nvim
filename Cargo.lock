@@ -170,6 +170,7 @@ dependencies = [
  "mlua",
  "nvim_comment",
  "nvim_core_types",
+ "nvim_git",
  "nvim_session",
  "nvim_tree",
 ]
@@ -182,6 +183,10 @@ dependencies = [
  "serde_json",
  "toml",
 ]
+
+[[package]]
+name = "nvim_git"
+version = "0.1.0"
 
 [[package]]
 name = "nvim_session"

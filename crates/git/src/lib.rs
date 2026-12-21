@@ -1,0 +1,206 @@
+//! Lightweight Git status parser using `git status --porcelain=v1 -z`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Normalized single-character Git status for files and propagated directories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitStatus {
+    Added,
+    Untracked,
+    Deleted,
+    Modified,
+    Conflict,
+}
+
+impl GitStatus {
+    /// Short badge code exposed to Lua UI renderers.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "A",
+            Self::Untracked => "?",
+            Self::Deleted => "D",
+            Self::Modified => "M",
+            Self::Conflict => "U",
+        }
+    }
+
+    fn priority(self) -> u8 {
+        match self {
+            Self::Added => 1,
+            Self::Untracked => 2,
+            Self::Deleted => 3,
+            Self::Modified => 4,
+            Self::Conflict => 5,
+        }
+    }
+
+    fn merge(self, other: Self) -> Self {
+        if other.priority() > self.priority() {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+fn classify_xy(x: char, y: char) -> Option<GitStatus> {
+    if x == '?' && y == '?' {
+        return Some(GitStatus::Untracked);
+    }
+    if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+        return Some(GitStatus::Conflict);
+    }
+    if x == 'M' || y == 'M' || x == 'R' || y == 'R' || x == 'C' || y == 'C' {
+        return Some(GitStatus::Modified);
+    }
+    if x == 'D' || y == 'D' {
+        return Some(GitStatus::Deleted);
+    }
+    if x == 'A' || y == 'A' {
+        return Some(GitStatus::Added);
+    }
+    None
+}
+
+fn update_status(map: &mut HashMap<String, GitStatus>, key: String, status: GitStatus) {
+    map.entry(key)
+        .and_modify(|existing| *existing = existing.merge(status))
+        .or_insert(status);
+}
+
+fn normalize_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// Parse NUL-separated `git status --porcelain=v1 -z` output relative to `repo_root`,
+/// propagating file statuses upward to ancestor directories up to `repo_root`.
+pub fn parse_porcelain_z(repo_root: &Path, raw: &str) -> HashMap<String, GitStatus> {
+    let mut map: HashMap<String, GitStatus> = HashMap::new();
+    let root_norm = normalize_path(repo_root);
+    let mut records = raw.split('\0');
+
+    while let Some(record) = records.next() {
+        if record.len() < 4 {
+            continue;
+        }
+        let mut chars = record.chars();
+        let Some(x) = chars.next() else {
+            continue;
+        };
+        let Some(y) = chars.next() else {
+            continue;
+        };
+        let Some(space) = chars.next() else {
+            continue;
+        };
+        if space != ' ' {
+            continue;
+        }
+
+        let rel_path = &record[3..];
+        // For rename/copy entries in -z mode, the following record is the original path.
+        if x == 'R' || x == 'C' {
+            let _ = records.next();
+        }
+
+        let Some(status) = classify_xy(x, y) else {
+            continue;
+        };
+
+        let full_path: PathBuf = repo_root.join(rel_path);
+        update_status(&mut map, normalize_path(&full_path), status);
+
+        // Propagate upward to every parent directory strictly below `repo_root`.
+        let mut parent = full_path.parent();
+        while let Some(dir) = parent {
+            let dir_norm = normalize_path(dir);
+            if dir_norm == root_norm || dir_norm.is_empty() {
+                break;
+            }
+            update_status(&mut map, dir_norm, status);
+            parent = dir.parent();
+        }
+    }
+
+    map
+}
+
+fn find_repo_root(dir: &str) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let root = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if root.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(root))
+    }
+}
+
+/// Return a map from normalized absolute path -> `GitStatus` for the repository containing `dir`.
+/// Returns an empty map if `dir` is not inside a Git repository or `git` fails.
+pub fn repo_status(dir: &str) -> HashMap<String, GitStatus> {
+    let Some(repo_root) = find_repo_root(dir) else {
+        return HashMap::new();
+    };
+    let Ok(output) = Command::new("git")
+        .arg("-C")
+        .arg(&repo_root)
+        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        .output()
+    else {
+        return HashMap::new();
+    };
+    if !output.status.success() {
+        return HashMap::new();
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    parse_porcelain_z(&repo_root, &raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_statuses_renames_and_propagates_to_parents() {
+        let root = Path::new("/repo");
+        let raw = concat!(
+            " M crates/tree/src/lib.rs\0",
+            "?? crates/git/Cargo.toml\0",
+            "R  new_name.rs\0old_name.rs\0",
+            " D deleted.rs\0",
+            "UU conflict.rs\0",
+            "A  added.rs\0",
+        );
+
+        let map = parse_porcelain_z(root, raw);
+        assert_eq!(map.get("/repo/crates/tree/src/lib.rs"), Some(&GitStatus::Modified));
+        assert_eq!(map.get("/repo/crates/tree/src"), Some(&GitStatus::Modified));
+        assert_eq!(map.get("/repo/crates/tree"), Some(&GitStatus::Modified));
+        // `crates` contains both Modified and Untracked -> Modified wins
+        assert_eq!(map.get("/repo/crates"), Some(&GitStatus::Modified));
+        assert_eq!(map.get("/repo/crates/git/Cargo.toml"), Some(&GitStatus::Untracked));
+        assert_eq!(map.get("/repo/crates/git"), Some(&GitStatus::Untracked));
+        assert_eq!(map.get("/repo/new_name.rs"), Some(&GitStatus::Modified));
+        assert_eq!(map.get("/repo/old_name.rs"), None);
+        assert_eq!(map.get("/repo/deleted.rs"), Some(&GitStatus::Deleted));
+        assert_eq!(map.get("/repo/conflict.rs"), Some(&GitStatus::Conflict));
+        assert_eq!(map.get("/repo/added.rs"), Some(&GitStatus::Added));
+        assert_eq!(map.get("/repo"), None);
+    }
+
+    #[test]
+    fn non_repo_returns_empty_map() {
+        let map = repo_status("/tmp");
+        assert!(map.is_empty());
+    }
+}

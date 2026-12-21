@@ -10,6 +10,7 @@ edition = "2024"
 mlua = { version = "0.12.3", features = ["luajit", "module"] }
 nvim_comment = { path = "crates/comment" }
 nvim_core_types = { path = "crates/core" }
+nvim_git = { path = "crates/git" }
 nvim_session = { path = "crates/session" }
 nvim_tree = { path = "crates/tree" }
 serde = { version = "1.0.230", features = ["derive"] }

@@ -177,7 +177,26 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 10. 关键技术注意点
+## 10. `git` 插件规划（v1）与 `tree` 集成
+
+零新增外部依赖，通过系统 `git status --porcelain=v1 -z --untracked-files=all` 获取仓库状态，并在 `bridge` 层直接组合进 `tree.list(...)`（`crates/tree` 与 `crates/git` 保持互不依赖）。
+
+- **Rust 侧（`crates/git`）**：
+  - 解析 NUL 分隔的 `XY` 状态码，处理重命名记录（`R` / `C` 跳过旧路径）。
+  - 优先级归并：`Conflict (U)` > `Modified (M)` > `Deleted (D)` > `Untracked (?)` > `Added (A)`。
+  - **目录状态冒泡**：将变更文件的状态向上冒泡至所有父目录（折叠目录也能显示子项改动）。
+  - 非 Git 仓库或 `git` 命令失败时安静返回空结果，不影响 `tree`。
+- **Bridge 侧**：
+  - 新增 `crates/bridge/src/git.rs` 并在 `MODULES` 注册表中追加 `git`（暴露 `status(root)`）。
+  - 更新 `crates/bridge/src/tree.rs`：开启 `git_status` 时调用 `nvim_git::repo_status(root)`，为每个节点附加 `git_status` 字段。
+- **Lua 侧（`lua/config/tree.lua`）**：
+  - `crates/tree` 新增 `git_status` 设置项（`Bool`，默认 `true`），自动接入 `:NvimCoreSettings`。
+  - 使用 Neovim 原生高亮组展示状态徽标（`M` → `DiagnosticWarn`，`A`/`?` → `DiagnosticOk`，`D`/`U` → `DiagnosticError`）。
+  - `BufWritePost` 时若 `tree` 打开着则自动刷新。
+
+---
+
+## 11. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings.schemas_json()` 均直接复用该表，新增插件只需追加 1 项即可自动接入懒加载与 Settings UI。
 2. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
@@ -185,7 +204,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 11. 分阶段路线图
+## 12. 分阶段路线图
 
 - **Phase 1：工程骨架与链路验证（已完成）**
   - 初始化 `.gitignore`、`Cargo.toml` Workspace（Rust 2024、`crates/*`）、`crates/core`、`crates/bridge`、`crates/comment`
@@ -199,8 +218,8 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
   - 实现 `lua/ui/split_float.lua` 极简双栏浮窗原语与 `lua/config/settings_ui.lua`（含键位重绑与冲突检测）
 - **Phase 3：更多业务插件与能力扩展（进行中）**
   - **Step 3A（已完成）**：开发 `crates/session`（会话记忆插件 v1）并接入 Settings Schema
-  - **Step 3B（当前）**：开发 `crates/tree`（左侧项目文件树 v1）并接入 Settings Schema
-  - 在 `crates/core` 中引入共享异步任务/线程通知机制
-  - 开发 `crates/git` 及其他插件，并统一接入 Settings Schema
+  - **Step 3B（已完成）**：开发 `crates/tree`（左侧项目文件树 v1）并接入 Settings Schema
+  - **Step 3C（当前）**：开发 `crates/git` v1（状态解析 + 目录冒泡 + 集成进 `tree`）
+  - 在 `crates/core` 中引入共享异步任务/线程通知机制（按需将大仓库 `git status` 移至后台线程）
 - **Phase 4：跨平台验证**
   - 在 Linux 与 Windows 环境验证构建脚本与 `mlua` 链接流程
