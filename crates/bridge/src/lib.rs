@@ -2,9 +2,11 @@ mod comment;
 mod debug;
 mod finder;
 mod git;
+mod nvim;
 mod scratch;
 mod session;
 mod settings;
+mod split_float;
 mod tree;
 
 use mlua::prelude::*;
@@ -50,6 +52,11 @@ pub(crate) const MODULES: &[ModuleEntry] = &[
     ModuleEntry {
         name: "settings",
         build: settings::build,
+        schema: None,
+    },
+    ModuleEntry {
+        name: "split_float",
+        build: split_float::build,
         schema: None,
     },
     ModuleEntry {
