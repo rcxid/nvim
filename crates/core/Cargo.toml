@@ -1,0 +1,6 @@
+[package]
+name = "nvim_core_types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

@@ -1,0 +1,6 @@
+/target
+/lua/*.so
+/lua/*.dll
+/lua/*.dylib
+*.log
+.DS_Store

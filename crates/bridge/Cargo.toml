@@ -1,0 +1,13 @@
+[package]
+name = "nvim_core"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "nvim_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+mlua.workspace = true
+nvim_core_types.workspace = true
+nvim_comment.workspace = true
