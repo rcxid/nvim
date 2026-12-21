@@ -41,6 +41,10 @@ pub struct NvimApi {
     fn_fnameescape: LuaFunction,
     fn_argc: LuaFunction,
     filetype_match: LuaFunction,
+    fn_stdpath: LuaFunction,
+    notify: LuaFunction,
+    ui_input: LuaFunction,
+    ui_select: LuaFunction,
 }
 
 impl NvimApi {
@@ -50,6 +54,7 @@ impl NvimApi {
         let vfn: LuaTable = vim.get("fn")?;
         let keymap: LuaTable = vim.get("keymap")?;
         let filetype: LuaTable = vim.get("filetype")?;
+        let ui: LuaTable = vim.get("ui")?;
         Ok(Self {
             create_buf: api.get("nvim_create_buf")?,
             buf_is_valid: api.get("nvim_buf_is_valid")?,
@@ -86,6 +91,10 @@ impl NvimApi {
             fn_fnameescape: vfn.get("fnameescape")?,
             fn_argc: vfn.get("argc")?,
             filetype_match: filetype.get("match")?,
+            fn_stdpath: vfn.get("stdpath")?,
+            notify: vim.get("notify")?,
+            ui_input: ui.get("input")?,
+            ui_select: ui.get("select")?,
         })
     }
 
@@ -294,6 +303,28 @@ impl NvimApi {
 
     pub fn argc(&self) -> LuaResult<i64> {
         self.fn_argc.call(())
+    }
+
+    pub fn stdpath(&self, what: &str) -> LuaResult<String> {
+        self.fn_stdpath.call(what)
+    }
+
+    pub fn notify_warn(&self, msg: &str) -> LuaResult<()> {
+        let _ = self.notify.call::<()>((msg, 3)); // vim.log.levels.WARN == 3
+        Ok(())
+    }
+
+    pub fn ui_input(&self, opts: &LuaTable, on_confirm: LuaFunction) -> LuaResult<()> {
+        self.ui_input.call((opts, on_confirm))
+    }
+
+    pub fn ui_select(
+        &self,
+        items: Vec<String>,
+        opts: &LuaTable,
+        on_choice: LuaFunction,
+    ) -> LuaResult<()> {
+        self.ui_select.call((items, opts, on_choice))
     }
 
     pub fn detect_filetype(&self, lua: &Lua, path: &str) -> LuaResult<String> {

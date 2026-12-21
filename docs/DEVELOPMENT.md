@@ -281,7 +281,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 ## 14. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings.schemas_json()` 均直接复用该表，新增插件只需追加 1 项即可自动接入懒加载与 Settings UI。
-2. **轻量 `NvimApi` 封装（不依赖 `nvim-oxi`）**：`crates/bridge/src/nvim.rs` 将高频 `vim.api` / `vim.fn` / `vim.keymap` / `vim.filetype` 函数缓存在 `mlua` `AppData` 中，零 C ABI 耦合；已完成 `split_float`（157→2 行）、`tree`（389→2 行）、`finder`（369→2 行）迁移，后续可按需继续收口 `scratch`、`settings_ui`。
+2. **轻量 `NvimApi` 封装（不依赖 `nvim-oxi`）**：`crates/bridge/src/nvim.rs` 将高频 `vim.api` / `vim.fn` / `vim.keymap` / `vim.filetype` / `vim.ui` 函数缓存在 `mlua` `AppData` 中，零 C ABI 耦合；已完成 `split_float`（157→2 行）、`tree`（389→2 行）、`finder`（369→2 行）、`scratch`（315→2 行）迁移，后续可按需继续收口 `settings_ui`。
 3. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
 4. **macOS 动态库链接**：如编译阶段出现未定义 Lua 符号问题，在 `.cargo/config.toml` 中为 Darwin 目标配置 `-undefined dynamic_lookup`。
 
