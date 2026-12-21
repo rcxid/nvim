@@ -6,6 +6,7 @@ mod nvim;
 mod scratch;
 mod session;
 mod settings;
+mod settings_ui;
 mod split_float;
 mod tree;
 
@@ -52,6 +53,11 @@ pub(crate) const MODULES: &[ModuleEntry] = &[
     ModuleEntry {
         name: "settings",
         build: settings::build,
+        schema: None,
+    },
+    ModuleEntry {
+        name: "settings_ui",
+        build: settings_ui::build,
         schema: None,
     },
     ModuleEntry {
