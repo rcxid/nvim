@@ -20,7 +20,7 @@
 | UI 方案 | **Rust 核心逻辑 + 薄 Lua 原生 UI** | `ratatui` / `crossterm` 等终端 TUI 库会抢占终端，不能直接在动态库中渲染到 Neovim 界面；由 Lua 封装 `nvim_open_win`、`nvim_buf_set_lines`、`extmark` 等原生 API，天然继承配色、字体、缩放与编辑操作。 |
 | Lua 绑定 | **`mlua`** | 使用 `features = ["luajit", "module"]`（不启用 `vendored`），不强耦合特定 Neovim C API/ABI 版本。 |
 | 模块/动态库命名 | **`nvim_core`** | 统一使用下划线命名，避免连字符在 `luaopen_nvim_core` 符号与 `require("nvim_core")` 中的兼容问题。 |
-| Rust 工程结构 | **Cargo Workspace 多 crates** | 共享 `Cargo.lock`、`target/` 与 `[workspace.dependencies]`，各插件作为独立 `rlib` crate 解耦依赖。 |
+| Rust 工程结构 | **Cargo Workspace 多 crates** | `edition = "2024"`、`members = ["crates/*"]`，共享 `Cargo.lock`、`target/` 与 `[workspace.dependencies]`，各插件作为独立 `rlib` crate 解耦依赖。 |
 | 动态库策略 | **单动态链接库（聚合 `cdylib`）** | 只有一个 `bridge` crate 输出 `cdylib`，避免多个 `.so` 重复打包 Rust std / `mlua`；方便插件间（如 `tree` 与 `git`）直接 Rust 内部通信和共享线程池。 |
 | 构建工具 | **`.sh` + `.bat` 脚本** | macOS / Linux 使用 Shell 脚本，Windows 使用 Batch 脚本，不使用 `Makefile`。 |
 | 配置接入 | **软链接** | 将仓库目录软链接至 `~/.config/nvim`（Windows 下对应 `XDG_CONFIG_HOME` / `mklink`）。 |
@@ -87,7 +87,58 @@
 
 ---
 
-## 7. 关键技术注意点
+## 7. Settings 插件架构规划（Schema 驱动）
+
+采用**声明式 Schema 驱动**的设计：业务插件只声明自身可配置项（能力、类型、默认值），`setting` 插件负责读取 Schema、渲染交互界面、冲突检测、持久化与通知生效，两者完全解耦。
+
+### 7.1 职责分层
+
+- **业务插件（`crates/comment`、`tree`、`git` 等）**：声明 `PluginSpec`（配置项、类型、默认值），不关心 UI 渲染和存储位置。
+- **公共契约层（`crates/core`）**：定义 `SettingKind`、`SettingValue`、`SettingItem`、`PluginSpec`。
+- **聚合层（`crates/bridge`）**：收集各插件 `PluginSpec`，暴露给 Lua，并提供 TOML ↔ JSON 转换能力（如 `toml_to_json`）。
+- **`setting` 插件（Lua UI + 配置管理）**：合并默认值与用户覆盖配置、渲染浮窗 UI、应用键位绑定与冲突检测、写回配置。
+
+### 7.2 核心契约（`crates/core`）
+
+- `SettingKind`（决定 UI 渲染控件与编辑交互）：
+  - `Bool`：开关 `[x] / [ ]`
+  - `String`：文本输入
+  - `Int { min, max }`：整数输入/校验
+  - `Enum { options }`：选项切换/列表
+  - `Keymap { modes }`：快捷键绑定（支持单个或多个等价键位，例如 `["<C-/>", "<C-_>"]`）
+- `SettingItem`：`key`、`label`、`description`、`kind`、`default`
+- `PluginSpec`：`id`、`name`、`settings`
+- 全局配置键约定：`"<plugin.id>.<item.key>"`（例如 `comment.toggle_line`）。
+
+### 7.3 快捷键（Keymap）解耦与冲突检测
+
+- Lua 侧插件只注册**语义化动作回调**（如 `"comment.toggle_line" -> handler`），不再在 `keymaps.lua` 中硬编码绑定。
+- Rust 侧在 `PluginSpec` 中声明默认键位与 `modes`。
+- `setting` 插件统一负责启动时与变更时的 `vim.keymap.del` / `vim.keymap.set`，并可免费提供同 `mode` 下的**键位冲突检测**。
+
+### 7.4 配置文件路径与格式
+
+- **存储路径**：`stdpath("data")/nvim_core/settings.toml`（本地隔离，不污染 Git 仓库）。
+- **格式**：TOML，按插件分节，仅保存与默认值不同的覆盖项（sparse override）：
+
+```toml
+[plugins.comment]
+toggle_line = ["<C-/>", "<C-_>"]
+pad_space = true
+```
+
+- **合并优先级**：插件默认值 < `settings.toml` 用户配置 < 运行时修改（立即生效并落盘）。
+- **Lua 侧读写**：`nvim_core` 提供 `toml_to_json`（及后续按需补充的 `json_to_toml` / 写回辅助方法），Lua 侧通过 `vim.json.decode` 读取。
+
+### 7.5 UI 交互与编辑方式
+
+- 采用极简双栏浮窗（左侧插件与配置项列表，右侧详情/状态/提示）。
+- **快捷键编辑（前期）**：采用**字符串输入**（如 `<C-/>`，支持多键），稳定后再评估实时按键捕获。
+- 其他控件：`Bool` 直接切换、`Enum` 切换/选择、`String`/`Int` 使用 `vim.ui.input`、`r` 重置为默认值。
+
+---
+
+## 8. 关键技术注意点
 
 1. **单 `.so` 懒初始化**：顶层 `luaopen_nvim_core` 不在启动时初始化所有插件状态；通过返回子模块表或惰性加载，真正用到某个插件时再初始化。
 2. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
@@ -95,18 +146,20 @@
 
 ---
 
-## 8. 分阶段路线图
+## 9. 分阶段路线图
 
-- **Phase 1：工程骨架与链路验证（当前下一步）**
-  - 初始化 `.gitignore`、`Cargo.toml` Workspace、`crates/core`、`crates/bridge`、`crates/comment`
+- **Phase 1：工程骨架与链路验证（已完成）**
+  - 初始化 `.gitignore`、`Cargo.toml` Workspace（Rust 2024、`crates/*`）、`crates/core`、`crates/bridge`、`crates/comment`
   - 编写 `scripts/build.sh` 与 `scripts/build.bat`
-  - 编写最小 `init.lua` 与 `comment` v1
+  - 编写最小 `init.lua` 与 `comment` v1（快捷键 `<C-/>` / `<C-_>`）
   - 在 macOS 上通过 headless `nvim` 验证加载与注释切换功能
-- **Phase 2：UI 基础层与首个带 UI 的插件**
-  - 实现 `lua/ui/` 极简原语（浮窗/侧边栏、`extmark` 高亮、按键映射）
-  - 开发 `crates/tree`（项目树）
-- **Phase 3：能力扩展**
+- **Phase 2：UI 基础层与 Settings 插件**
+  - 在 `crates/core` 中定义 `SettingKind` / `SettingItem` / `PluginSpec` 契约
+  - 在 `crates/bridge` 中提供 `toml_to_json`（及配置读写辅助）
+  - 将 `comment` 接入 `PluginSpec` 与 action 注册
+  - 实现 `lua/ui/` 极简双栏浮窗原语与 `setting` 插件（含键位重绑与冲突检测）
+- **Phase 3：更多业务插件与能力扩展**
   - 在 `crates/core` 中引入共享异步任务/线程通知机制
-  - 逐步开发 `crates/git` 及其他插件
+  - 开发 `crates/tree`（项目树）、`crates/git` 及其他插件，并统一接入 Settings Schema
 - **Phase 4：跨平台验证**
   - 在 Linux 与 Windows 环境验证构建脚本与 `mlua` 链接流程
