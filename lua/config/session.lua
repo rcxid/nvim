@@ -6,6 +6,7 @@ local M = {}
 
 local _started_with_stdin = false
 local _setup_done = false
+local _touched_session = false
 
 local function core_session()
   return require("nvim_core").session
@@ -25,10 +26,10 @@ end
 local function count_real_file_buffers()
   local count = 0
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) then
-      local bo = vim.bo[buf]
+    local bo = vim.bo[buf]
+    if bo.buflisted and bo.buftype == "" then
       local name = vim.api.nvim_buf_get_name(buf)
-      if bo.buftype == "" and name ~= "" and vim.fn.filereadable(name) == 1 then
+      if name ~= "" and vim.fn.filereadable(name) == 1 then
         count = count + 1
       end
     end
@@ -71,6 +72,9 @@ function M.save(opts)
   end
 
   if not opts.force and count_real_file_buffers() < min_buffers then
+    if _touched_session then
+      M.delete({ cwd = opts.cwd })
+    end
     return false
   end
 
@@ -90,6 +94,7 @@ function M.save(opts)
     vim.notify("nvim_core: failed to save session: " .. tostring(err), vim.log.levels.WARN)
     return false
   end
+  _touched_session = true
   return true
 end
 
@@ -112,6 +117,7 @@ function M.restore(opts)
     vim.notify("nvim_core: failed to restore session: " .. tostring(err), vim.log.levels.WARN)
     return false
   end
+  _touched_session = true
   return true
 end
 
@@ -123,7 +129,11 @@ function M.delete(opts)
   if vim.fn.filereadable(path) ~= 1 then
     return false
   end
-  return vim.fn.delete(path) == 0
+  local deleted = vim.fn.delete(path) == 0
+  if deleted then
+    _touched_session = false
+  end
+  return deleted
 end
 
 function M.setup()
@@ -147,6 +157,17 @@ function M.setup()
     callback = function()
       if should_auto_restore() then
         M.restore({ silent = true })
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("BufDelete", {
+    group = group,
+    callback = function(ev)
+      local bo = vim.bo[ev.buf]
+      local name = vim.api.nvim_buf_get_name(ev.buf)
+      if bo.buftype == "" and name ~= "" then
+        _touched_session = true
       end
     end,
   })
