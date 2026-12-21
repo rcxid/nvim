@@ -1,0 +1,54 @@
+# Project Development Rules (`AGENTS.md`)
+
+## 1. 项目概览
+
+- 个人 Neovim 配置与自研插件仓库，**零第三方插件**。
+- 配置层使用 Neovim Lua API（`init.lua`、`lua/`）。
+- 插件层使用 Rust（`edition = "2024"`）+ `mlua`（`features = ["luajit", "module"]`）编译为单个聚合动态库 `nvim_core`。
+- 详细架构规划见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+
+## 2. Rust Workspace 与依赖细则
+
+1. **Workspace 成员定义**：根 `Cargo.toml` 使用 `members = ["crates/*"]`。
+2. **依赖版本声明**：
+   - 在根 `Cargo.toml` 的 `[workspace.dependencies]` 中统一声明依赖版本。
+   - **必须使用完整版本号 `x.y.z`**（例如 `"1.0.230"`，不要写成 `"1"` 或 `"1.0"`）。
+   - 在未处于依赖锁定期时，优先选择最新版本依赖。
+3. **Crate 引入格式**：
+   - 子 crate 的 `Cargo.toml` 引入 workspace 依赖时，**统一使用 inline table 语法**：`xxx = { workspace = true }`（不要写成 `xxx.workspace = true`）。
+4. **字典序排列**：
+   - 根 `Cargo.toml` 的 `[workspace.dependencies]` 与各子 crate 的 `[dependencies]` 均需**按依赖名称字典序排列**。
+
+示例：
+
+```toml
+# 根 Cargo.toml
+[workspace.dependencies]
+mlua = { version = "0.12.2", features = ["luajit", "module"] }
+nvim_comment = { path = "crates/comment" }
+nvim_core_types = { path = "crates/core" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
+```
+
+```toml
+# crates/bridge/Cargo.toml
+[dependencies]
+mlua = { workspace = true }
+nvim_comment = { workspace = true }
+nvim_core_types = { workspace = true }
+```
+
+## 3. 构建、测试与平台约定
+
+- **构建脚本**：仅使用 `scripts/build.sh`（macOS / Linux）与 `scripts/build.bat`（Windows），不使用 `Makefile`。
+- **开发阶段验证**：当前仅在 macOS 上测试验证。
+- **动态库产物**：`lua/nvim_core.so`（Windows 为 `.dll`）为构建产物，已加入 `.gitignore`，禁止提交。
+- **提交规范**：严禁将 `*.log`（如 `nvim.log`）及 `target/` 等临时/编译产物提交至 Git。
+
+## 4. 插件与配置约定
+
+- **Settings 架构**：业务插件通过 `nvim_core_types::settings::PluginSpec` 声明可配置项与默认值；配置文件路径为 `stdpath("data")/nvim_core/settings.toml`，格式为 `[plugins.<plugin_name>]`，仅保存与默认值不同的覆盖项。
+- **线程安全**：后续引入后台线程时，禁止在子线程直接调用 Lua 或 Neovim API，需通过 `vim.uv.new_async()` 回到主线程执行。
+- **懒加载**：`nvim_core` 顶层导出使用 `__index` 元表对子模块按需初始化。
