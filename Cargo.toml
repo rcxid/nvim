@@ -1,14 +1,10 @@
 [workspace]
 resolver = "2"
-members = [
-    "crates/core",
-    "crates/comment",
-    "crates/bridge",
-]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [workspace.dependencies]
 mlua = { version = "0.12", features = ["luajit", "module"] }
