@@ -14,6 +14,7 @@ pub struct NvimApi {
     buf_get_lines: LuaFunction,
     buf_line_count: LuaFunction,
     buf_get_mark: LuaFunction,
+    buf_get_name: LuaFunction,
     buf_clear_namespace: LuaFunction,
     buf_set_extmark: LuaFunction,
     create_namespace: LuaFunction,
@@ -32,12 +33,14 @@ pub struct NvimApi {
     set_current_win: LuaFunction,
     get_current_buf: LuaFunction,
     list_wins: LuaFunction,
+    list_bufs: LuaFunction,
     list_uis: LuaFunction,
     get_option_value: LuaFunction,
     set_option_value: LuaFunction,
     create_augroup: LuaFunction,
     del_augroup_by_id: LuaFunction,
     create_autocmd: LuaFunction,
+    create_user_command: LuaFunction,
     cmd: LuaTable,
     keymap_set: LuaFunction,
     keymap_del: LuaFunction,
@@ -67,6 +70,7 @@ impl NvimApi {
             buf_get_lines: api.get("nvim_buf_get_lines")?,
             buf_line_count: api.get("nvim_buf_line_count")?,
             buf_get_mark: api.get("nvim_buf_get_mark")?,
+            buf_get_name: api.get("nvim_buf_get_name")?,
             buf_clear_namespace: api.get("nvim_buf_clear_namespace")?,
             buf_set_extmark: api.get("nvim_buf_set_extmark")?,
             create_namespace: api.get("nvim_create_namespace")?,
@@ -85,12 +89,14 @@ impl NvimApi {
             set_current_win: api.get("nvim_set_current_win")?,
             get_current_buf: api.get("nvim_get_current_buf")?,
             list_wins: api.get("nvim_list_wins")?,
+            list_bufs: api.get("nvim_list_bufs")?,
             list_uis: api.get("nvim_list_uis")?,
             get_option_value: api.get("nvim_get_option_value")?,
             set_option_value: api.get("nvim_set_option_value")?,
             create_augroup: api.get("nvim_create_augroup")?,
             del_augroup_by_id: api.get("nvim_del_augroup_by_id")?,
             create_autocmd: api.get("nvim_create_autocmd")?,
+            create_user_command: api.get("nvim_create_user_command")?,
             cmd: vim.get("cmd")?,
             keymap_set: keymap.get("set")?,
             keymap_del: keymap.get("del")?,
@@ -143,6 +149,10 @@ impl NvimApi {
     pub fn buf_get_mark(&self, buf: i64, name: &str) -> LuaResult<(i64, i64)> {
         let pos: LuaTable = self.buf_get_mark.call((buf, name))?;
         Ok((pos.get(1)?, pos.get(2)?))
+    }
+
+    pub fn buf_get_name(&self, buf: i64) -> LuaResult<String> {
+        self.buf_get_name.call(buf)
     }
 
     pub fn buf_clear_namespace(
@@ -238,6 +248,10 @@ impl NvimApi {
         self.list_wins.call(())
     }
 
+    pub fn list_bufs(&self) -> LuaResult<Vec<i64>> {
+        self.list_bufs.call(())
+    }
+
     pub fn has_ui(&self) -> LuaResult<bool> {
         let uis: LuaTable = self.list_uis.call(())?;
         Ok(uis.raw_len() > 0)
@@ -245,6 +259,22 @@ impl NvimApi {
 
     pub fn get_global_int(&self, lua: &Lua, name: &str) -> LuaResult<i64> {
         let opts = lua.create_table()?;
+        self.get_option_value.call((name, opts))
+    }
+
+    pub fn get_global_str(&self, lua: &Lua, name: &str) -> LuaResult<String> {
+        let opts = lua.create_table()?;
+        self.get_option_value.call((name, opts))
+    }
+
+    pub fn set_global_option<V: IntoLua>(&self, lua: &Lua, name: &str, value: V) -> LuaResult<()> {
+        let opts = lua.create_table()?;
+        self.set_option_value.call((name, value, opts))
+    }
+
+    pub fn get_buf_option_bool(&self, lua: &Lua, buf: i64, name: &str) -> LuaResult<bool> {
+        let opts = lua.create_table_with_capacity(0, 1)?;
+        opts.set("buf", buf)?;
         self.get_option_value.call((name, opts))
     }
 
@@ -292,6 +322,15 @@ impl NvimApi {
         self.create_autocmd.call((event, opts))
     }
 
+    pub fn create_user_command(
+        &self,
+        name: &str,
+        command: LuaFunction,
+        opts: &LuaTable,
+    ) -> LuaResult<()> {
+        self.create_user_command.call((name, command, opts))
+    }
+
     pub fn cmd(&self, command: &str) -> LuaResult<()> {
         self.cmd.call(command)
     }
@@ -328,6 +367,11 @@ impl NvimApi {
 
     pub fn stdpath(&self, what: &str) -> LuaResult<String> {
         self.fn_stdpath.call(what)
+    }
+
+    pub fn notify_info(&self, msg: &str) -> LuaResult<()> {
+        let _ = self.notify.call::<()>((msg, 2)); // vim.log.levels.INFO == 2
+        Ok(())
     }
 
     pub fn notify_warn(&self, msg: &str) -> LuaResult<()> {
