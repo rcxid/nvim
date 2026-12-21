@@ -170,7 +170,8 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 - **Bridge 侧（`crates/bridge/src/tree.rs`）**：
   - 新增 `tree.rs` 并在 `MODULES` 注册表中追加 1 项，自动获得懒加载与 Settings Schema。
 - **Lua 侧（`lua/config/tree.lua`）**：
-  - 左侧固定垂直分屏侧边栏（`topleft vsplit`，`winfixwidth = true`），高亮跟随当前主题。
+  - 已通过 `crates/bridge/src/nvim.rs`（缓存 `vim.api` / `vim.fn` / `vim.keymap` 句柄到 `mlua` `AppData`）迁入 Rust `crates/bridge/src/tree.rs`，`lua/config/tree.lua` 精简为 2 行薄壳（`return require("nvim_core").tree`）。
+  - 左侧固定垂直分屏侧边栏（`topleft vsplit`，`winfixwidth = true`），第 1 行为可折叠根节点，仅对 Git 变更项着色（未修改文件与文件夹统一使用 `Normal`）。
   - 按键：`<CR>` / `l` 展开折叠或打开文件、`h` 折叠或跳父目录、`H` 临时切换隐藏文件、`R` 刷新、`q` 关闭。
   - 命令：`:NvimCoreTree`（切换打开/关闭）。
 - **后续 v2 可扩展**：文件增删改重命名、`.gitignore` 过滤、Git 状态着色。
@@ -280,8 +281,9 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 ## 14. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings.schemas_json()` 均直接复用该表，新增插件只需追加 1 项即可自动接入懒加载与 Settings UI。
-2. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
-3. **macOS 动态库链接**：如编译阶段出现未定义 Lua 符号问题，在 `.cargo/config.toml` 中为 Darwin 目标配置 `-undefined dynamic_lookup`。
+2. **轻量 `NvimApi` 封装（不依赖 `nvim-oxi`）**：`crates/bridge/src/nvim.rs` 将高频 `vim.api` / `vim.fn` / `vim.keymap` 函数缓存在 `mlua` `AppData` 中，零 C ABI 耦合；已完成 `split_float`（157→2 行）和 `tree`（389→2 行）迁移，后续可按需继续收口 `finder`、`scratch`、`settings_ui`。
+3. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
+4. **macOS 动态库链接**：如编译阶段出现未定义 Lua 符号问题，在 `.cargo/config.toml` 中为 Darwin 目标配置 `-undefined dynamic_lookup`。
 
 ---
 

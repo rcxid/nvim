@@ -1,7 +1,7 @@
-//! Lightweight cached wrapper over Neovim's stable `vim.api` Lua table.
+//! Lightweight cached wrapper over Neovim's stable `vim.api` / `vim.fn` / `vim.keymap` tables.
 //!
 //! Avoids C-ABI coupling (unlike `nvim-oxi`) while caching `LuaFunction` handles
-//! in `mlua`'s `AppData` so repeated calls skip global `_G.vim.api` lookups.
+//! in `mlua`'s `AppData` so repeated calls skip global `_G.vim` lookups.
 
 use mlua::prelude::*;
 
@@ -16,17 +16,36 @@ pub struct NvimApi {
     win_is_valid: LuaFunction,
     win_close: LuaFunction,
     win_set_config: LuaFunction,
+    win_get_config: LuaFunction,
+    win_set_buf: LuaFunction,
+    win_get_buf: LuaFunction,
+    win_get_width: LuaFunction,
+    win_set_width: LuaFunction,
+    win_get_cursor: LuaFunction,
+    win_set_cursor: LuaFunction,
+    get_current_win: LuaFunction,
+    set_current_win: LuaFunction,
+    list_wins: LuaFunction,
+    list_uis: LuaFunction,
     get_option_value: LuaFunction,
     set_option_value: LuaFunction,
     create_augroup: LuaFunction,
     del_augroup_by_id: LuaFunction,
     create_autocmd: LuaFunction,
+    cmd: LuaTable,
+    keymap_set: LuaFunction,
+    fn_getcwd: LuaFunction,
+    fn_fnamemodify: LuaFunction,
+    fn_fnameescape: LuaFunction,
+    fn_argc: LuaFunction,
 }
 
 impl NvimApi {
     pub fn from_lua(lua: &Lua) -> LuaResult<Self> {
         let vim: LuaTable = lua.globals().get("vim")?;
         let api: LuaTable = vim.get("api")?;
+        let vfn: LuaTable = vim.get("fn")?;
+        let keymap: LuaTable = vim.get("keymap")?;
         Ok(Self {
             create_buf: api.get("nvim_create_buf")?,
             buf_is_valid: api.get("nvim_buf_is_valid")?,
@@ -38,11 +57,28 @@ impl NvimApi {
             win_is_valid: api.get("nvim_win_is_valid")?,
             win_close: api.get("nvim_win_close")?,
             win_set_config: api.get("nvim_win_set_config")?,
+            win_get_config: api.get("nvim_win_get_config")?,
+            win_set_buf: api.get("nvim_win_set_buf")?,
+            win_get_buf: api.get("nvim_win_get_buf")?,
+            win_get_width: api.get("nvim_win_get_width")?,
+            win_set_width: api.get("nvim_win_set_width")?,
+            win_get_cursor: api.get("nvim_win_get_cursor")?,
+            win_set_cursor: api.get("nvim_win_set_cursor")?,
+            get_current_win: api.get("nvim_get_current_win")?,
+            set_current_win: api.get("nvim_set_current_win")?,
+            list_wins: api.get("nvim_list_wins")?,
+            list_uis: api.get("nvim_list_uis")?,
             get_option_value: api.get("nvim_get_option_value")?,
             set_option_value: api.get("nvim_set_option_value")?,
             create_augroup: api.get("nvim_create_augroup")?,
             del_augroup_by_id: api.get("nvim_del_augroup_by_id")?,
             create_autocmd: api.get("nvim_create_autocmd")?,
+            cmd: vim.get("cmd")?,
+            keymap_set: keymap.get("set")?,
+            fn_getcwd: vfn.get("getcwd")?,
+            fn_fnamemodify: vfn.get("fnamemodify")?,
+            fn_fnameescape: vfn.get("fnameescape")?,
+            fn_argc: vfn.get("argc")?,
         })
     }
 
@@ -113,8 +149,61 @@ impl NvimApi {
         self.win_set_config.call((win, cfg))
     }
 
+    pub fn win_get_config(&self, win: i64) -> LuaResult<LuaTable> {
+        self.win_get_config.call(win)
+    }
+
+    pub fn win_set_buf(&self, win: i64, buf: i64) -> LuaResult<()> {
+        self.win_set_buf.call((win, buf))
+    }
+
+    pub fn win_get_buf(&self, win: i64) -> LuaResult<i64> {
+        self.win_get_buf.call(win)
+    }
+
+    pub fn win_get_width(&self, win: i64) -> LuaResult<i64> {
+        self.win_get_width.call(win)
+    }
+
+    pub fn win_set_width(&self, win: i64, width: i64) -> LuaResult<()> {
+        self.win_set_width.call((win, width))
+    }
+
+    pub fn win_get_cursor(&self, win: i64) -> LuaResult<(i64, i64)> {
+        let pos: LuaTable = self.win_get_cursor.call(win)?;
+        Ok((pos.get(1)?, pos.get(2)?))
+    }
+
+    pub fn win_set_cursor(&self, lua: &Lua, win: i64, row: i64, col: i64) -> LuaResult<()> {
+        let pos = lua.create_sequence_from([row, col])?;
+        self.win_set_cursor.call((win, pos))
+    }
+
+    pub fn get_current_win(&self) -> LuaResult<i64> {
+        self.get_current_win.call(())
+    }
+
+    pub fn set_current_win(&self, win: i64) -> LuaResult<()> {
+        self.set_current_win.call(win)
+    }
+
+    pub fn list_wins(&self) -> LuaResult<Vec<i64>> {
+        self.list_wins.call(())
+    }
+
+    pub fn has_ui(&self) -> LuaResult<bool> {
+        let uis: LuaTable = self.list_uis.call(())?;
+        Ok(uis.raw_len() > 0)
+    }
+
     pub fn get_global_int(&self, lua: &Lua, name: &str) -> LuaResult<i64> {
         let opts = lua.create_table()?;
+        self.get_option_value.call((name, opts))
+    }
+
+    pub fn get_buf_option_str(&self, lua: &Lua, buf: i64, name: &str) -> LuaResult<String> {
+        let opts = lua.create_table_with_capacity(0, 1)?;
+        opts.set("buf", buf)?;
         self.get_option_value.call((name, opts))
     }
 
@@ -154,6 +243,57 @@ impl NvimApi {
 
     pub fn create_autocmd(&self, event: &str, opts: &LuaTable) -> LuaResult<i64> {
         self.create_autocmd.call((event, opts))
+    }
+
+    pub fn cmd(&self, command: &str) -> LuaResult<()> {
+        self.cmd.call(command)
+    }
+
+    pub fn keymap_set(
+        &self,
+        mode: &str,
+        lhs: &str,
+        rhs: LuaFunction,
+        opts: &LuaTable,
+    ) -> LuaResult<()> {
+        self.keymap_set.call((mode, lhs, rhs, opts))
+    }
+
+    pub fn getcwd(&self) -> LuaResult<String> {
+        self.fn_getcwd.call(())
+    }
+
+    pub fn fnamemodify(&self, path: &str, mods: &str) -> LuaResult<String> {
+        self.fn_fnamemodify.call((path, mods))
+    }
+
+    pub fn fnameescape(&self, path: &str) -> LuaResult<String> {
+        self.fn_fnameescape.call(path)
+    }
+
+    pub fn argc(&self) -> LuaResult<i64> {
+        self.fn_argc.call(())
+    }
+
+    /// Find the first non-floating, normal editor window (excluding `exclude_win` and `nvim_core_tree`).
+    pub fn find_editor_win(&self, lua: &Lua, exclude_win: Option<i64>) -> LuaResult<Option<i64>> {
+        for win in self.list_wins()? {
+            if Some(win) == exclude_win {
+                continue;
+            }
+            let cfg = self.win_get_config(win)?;
+            let rel: Option<String> = cfg.get("relative")?;
+            if rel.as_deref().is_some_and(|r| !r.is_empty()) {
+                continue;
+            }
+            let buf = self.win_get_buf(win)?;
+            let buftype = self.get_buf_option_str(lua, buf, "buftype")?;
+            let filetype = self.get_buf_option_str(lua, buf, "filetype")?;
+            if buftype.is_empty() && filetype != "nvim_core_tree" {
+                return Ok(Some(win));
+            }
+        }
+        Ok(None)
     }
 }
 
