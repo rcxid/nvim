@@ -48,6 +48,7 @@
     ├── bridge/                 # 唯一的 cdylib：mlua 入口，聚合导出各插件模块
     ├── core/                   # 公共类型与工具（数据结构、错误处理、异步通道等）
     ├── comment/                # rlib：代码注释插件（首个验证插件）
+    ├── session/                # rlib：会话记忆插件（自动保存/恢复）
     ├── tree/                   # rlib：项目文件树插件（后续）
     └── git/                    # rlib：Git 插件（后续）
 ```
@@ -138,7 +139,25 @@ pad_space = true
 
 ---
 
-## 8. 关键技术注意点
+## 8. `session` 插件规划（v1）
+
+基于 Neovim 原生 `:mksession!` / `:source`，按工作目录记忆并自动恢复上次打开的文件与窗口布局。
+
+- **存储路径**：`stdpath("data")/nvim_core/sessions/<slug>-<hash>.vim`（跨平台规范化 `cwd` 路径并生成唯一文件名，不污染项目目录）。
+- **Rust 侧（`crates/session`）**：
+  - 实现 `plugin_spec()`，自动接入 Settings UI（无需改动 UI 代码）：
+    - `auto_save`（`Bool`，默认 `true`）：退出前自动保存当前会话。
+    - `auto_restore`（`Bool`，默认 `true`）：无参数启动 `nvim` 时自动恢复会话。
+    - `min_buffers`（`Int`，`min: 1`，默认 `1`）：至少打开指定数量的真实文件 buffer 才保存，避免空会话覆盖原有记忆。
+  - 实现 `session_file_name(cwd)`（路径规范化 + FNV-1a 64-bit hash + 可读目录名 slug）。
+- **Lua 侧（`lua/config/session.lua`）**：
+  - 监听 `VimEnter`（无参数且非 stdin/headless 时自动恢复）与 `VimLeavePre`（保存前关闭浮窗，排除临时 buffer）。
+  - 调整 `sessionoptions` 为 `buffers,curdir,folds,tabpages,winsize,winpos`（去掉易污染配置的 `options`）。
+  - 提供用户命令：`:NvimCoreSessionSave`、`:NvimCoreSessionRestore`、`:NvimCoreSessionDelete`。
+
+---
+
+## 9. 关键技术注意点
 
 1. **单 `.so` 懒初始化**：顶层 `luaopen_nvim_core` 不在启动时初始化所有插件状态；通过返回子模块表或惰性加载，真正用到某个插件时再初始化。
 2. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
@@ -146,19 +165,20 @@ pad_space = true
 
 ---
 
-## 9. 分阶段路线图
+## 10. 分阶段路线图
 
 - **Phase 1：工程骨架与链路验证（已完成）**
   - 初始化 `.gitignore`、`Cargo.toml` Workspace（Rust 2024、`crates/*`）、`crates/core`、`crates/bridge`、`crates/comment`
   - 编写 `scripts/build.sh` 与 `scripts/build.bat`
   - 编写最小 `init.lua` 与 `comment` v1（快捷键 `<C-/>` / `<C-_>`）
   - 在 macOS 上通过 headless `nvim` 验证加载与注释切换功能
-- **Phase 2：UI 基础层与 Settings 插件**
+- **Phase 2：UI 基础层与 Settings 插件（已完成）**
   - 在 `crates/core` 中定义 `SettingKind` / `SettingItem` / `PluginSpec` 契约
-  - 在 `crates/bridge` 中提供 `toml_to_json`（及配置读写辅助）
+  - 在 `crates/bridge` 中提供 `toml_to_json` / `json_to_toml` / `schemas_json`
   - 将 `comment` 接入 `PluginSpec` 与 action 注册
-  - 实现 `lua/ui/` 极简双栏浮窗原语与 `setting` 插件（含键位重绑与冲突检测）
-- **Phase 3：更多业务插件与能力扩展**
+  - 实现 `lua/ui/split_float.lua` 极简双栏浮窗原语与 `lua/config/settings_ui.lua`（含键位重绑与冲突检测）
+- **Phase 3：更多业务插件与能力扩展（进行中）**
+  - **Step 3A（当前）**：开发 `crates/session`（会话记忆插件 v1）并接入 Settings Schema
   - 在 `crates/core` 中引入共享异步任务/线程通知机制
   - 开发 `crates/tree`（项目树）、`crates/git` 及其他插件，并统一接入 Settings Schema
 - **Phase 4：跨平台验证**

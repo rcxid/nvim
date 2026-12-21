@@ -38,5 +38,10 @@ if [[ ! -f "$SRC" ]]; then
 fi
 
 mkdir -p "$ROOT_DIR/lua"
-cp -f "$SRC" "$ROOT_DIR/lua/nvim_core.so"
-echo "Installed $ROOT_DIR/lua/nvim_core.so"
+# Remove before copying to avoid macOS arm64 code-signature cache SIGKILL (137)
+# when overwriting a previously dlopen'd .so in place.
+DEST="$ROOT_DIR/lua/nvim_core.so"
+TMP_DEST="$DEST.tmp.$$"
+cp "$SRC" "$TMP_DEST"
+mv -f "$TMP_DEST" "$DEST"
+echo "Installed $DEST"

@@ -11,3 +11,4 @@ crate-type = ["cdylib"]
 mlua = { workspace = true }
 nvim_comment = { workspace = true }
 nvim_core_types = { workspace = true }
+nvim_session = { workspace = true }

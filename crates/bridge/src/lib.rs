@@ -17,6 +17,15 @@ fn build_comment_module(lua: &Lua) -> LuaResult<LuaTable> {
     Ok(tbl)
 }
 
+fn build_session_module(lua: &Lua) -> LuaResult<LuaTable> {
+    let tbl = lua.create_table()?;
+    tbl.set(
+        "file_name",
+        lua.create_function(|_, cwd: String| Ok(nvim_session::session_file_name(&cwd)))?,
+    )?;
+    Ok(tbl)
+}
+
 fn build_settings_module(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
 
@@ -37,7 +46,7 @@ fn build_settings_module(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set(
         "schemas_json",
         lua.create_function(|_, ()| {
-            let specs = vec![nvim_comment::plugin_spec()];
+            let specs = vec![nvim_comment::plugin_spec(), nvim_session::plugin_spec()];
             nvim_core_types::settings::schemas_to_json(&specs).map_err(LuaError::runtime)
         })?,
     )?;
@@ -58,6 +67,11 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
             "comment" => {
                 let module = build_comment_module(lua)?;
                 tbl.raw_set("comment", module.clone())?;
+                Ok(LuaValue::Table(module))
+            }
+            "session" => {
+                let module = build_session_module(lua)?;
+                tbl.raw_set("session", module.clone())?;
                 Ok(LuaValue::Table(module))
             }
             "settings" => {
