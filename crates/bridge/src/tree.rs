@@ -49,34 +49,24 @@ fn ensure_state(lua: &Lua) {
     }
 }
 
-fn setting_get(lua: &Lua, key: &str) -> LuaResult<LuaValue> {
-    let require: LuaFunction = lua.globals().get("require")?;
-    let settings: LuaTable = require.call("config.settings")?;
-    let get: LuaFunction = settings.get("get")?;
-    get.call(("tree", key))
-}
-
 fn effective_show_hidden(lua: &Lua, override_val: Option<bool>) -> bool {
     if let Some(v) = override_val {
         return v;
     }
-    matches!(setting_get(lua, "show_hidden"), Ok(LuaValue::Boolean(true)))
+    crate::settings::get_bool(lua, "tree", "show_hidden", false)
 }
 
 fn effective_git_status(lua: &Lua) -> bool {
-    !matches!(setting_get(lua, "git_status"), Ok(LuaValue::Boolean(false)))
+    crate::settings::get_bool(lua, "tree", "git_status", true)
 }
 
 fn effective_width(lua: &Lua) -> i64 {
-    match setting_get(lua, "width") {
-        Ok(LuaValue::Integer(n)) if n >= 18 => n.min(80),
-        Ok(LuaValue::Number(n)) if n >= 18.0 => (n.floor() as i64).min(80),
-        _ => 30,
-    }
+    let n = crate::settings::get_int(lua, "tree", "width", 30);
+    if n >= 18 { n.min(80) } else { 30 }
 }
 
 fn effective_auto_open(lua: &Lua) -> bool {
-    !matches!(setting_get(lua, "auto_open"), Ok(LuaValue::Boolean(false)))
+    crate::settings::get_bool(lua, "tree", "auto_open", true)
 }
 
 fn git_hl_group(status: &str) -> Option<&'static str> {

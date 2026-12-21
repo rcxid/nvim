@@ -52,38 +52,22 @@ fn ensure_state(lua: &Lua) {
     }
 }
 
-fn setting_get(lua: &Lua, key: &str) -> LuaResult<LuaValue> {
-    let require: LuaFunction = lua.globals().get("require")?;
-    let settings: LuaTable = require.call("config.settings")?;
-    let get: LuaFunction = settings.get("get")?;
-    get.call(("finder", key))
-}
-
 fn effective_max_results(lua: &Lua) -> usize {
-    match setting_get(lua, "max_results") {
-        Ok(LuaValue::Integer(n)) if n >= 10 => (n.min(500)) as usize,
-        Ok(LuaValue::Number(n)) if n >= 10.0 => (n.floor() as usize).min(500),
-        _ => 100,
-    }
+    let n = crate::settings::get_int(lua, "finder", "max_results", 100);
+    if n >= 10 { (n.min(500)) as usize } else { 100 }
 }
 
 fn effective_preview_lines(lua: &Lua) -> usize {
-    match setting_get(lua, "preview_lines") {
-        Ok(LuaValue::Integer(n)) if n >= 20 => (n.min(500)) as usize,
-        Ok(LuaValue::Number(n)) if n >= 20.0 => (n.floor() as usize).min(500),
-        _ => 200,
-    }
+    let n = crate::settings::get_int(lua, "finder", "preview_lines", 200);
+    if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
 fn effective_show_hidden(lua: &Lua) -> bool {
-    matches!(setting_get(lua, "show_hidden"), Ok(LuaValue::Boolean(true)))
+    crate::settings::get_bool(lua, "finder", "show_hidden", false)
 }
 
 fn effective_skip_binary(lua: &Lua) -> bool {
-    !matches!(
-        setting_get(lua, "skip_binary"),
-        Ok(LuaValue::Boolean(false))
-    )
+    crate::settings::get_bool(lua, "finder", "skip_binary", true)
 }
 
 fn ui_is_open(lua: &Lua) -> bool {

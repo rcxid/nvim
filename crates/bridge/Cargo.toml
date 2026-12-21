@@ -16,3 +16,4 @@ nvim_git = { workspace = true }
 nvim_scratch = { workspace = true }
 nvim_session = { workspace = true }
 nvim_tree = { workspace = true }
+toml = { workspace = true }

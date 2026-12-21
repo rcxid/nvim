@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use mlua::prelude::*;
+use nvim_core_types::settings::SettingValue;
 use nvim_scratch::ScratchFile;
 
 use crate::{nvim, split_float};
@@ -27,20 +28,6 @@ fn ensure_state(lua: &Lua) {
     if lua.app_data_ref::<ScratchState>().is_none() {
         lua.set_app_data(ScratchState::default());
     }
-}
-
-fn setting_get(lua: &Lua, key: &str) -> LuaResult<LuaValue> {
-    let require: LuaFunction = lua.globals().get("require")?;
-    let settings: LuaTable = require.call("config.settings")?;
-    let get: LuaFunction = settings.get("get")?;
-    get.call(("scratch", key))
-}
-
-fn setting_set(lua: &Lua, key: &str, value: LuaValue) -> LuaResult<()> {
-    let require: LuaFunction = lua.globals().get("require")?;
-    let settings: LuaTable = require.call("config.settings")?;
-    let set: LuaFunction = settings.get("set")?;
-    set.call(("scratch", key, value))
 }
 
 fn scratch_dir(lua: &Lua) -> LuaResult<String> {
@@ -81,33 +68,24 @@ fn format_size(bytes: u64) -> String {
 }
 
 fn effective_file_types(lua: &Lua) -> Vec<String> {
-    if let Ok(LuaValue::Table(tbl)) = setting_get(lua, "file_types") {
-        let mut out = Vec::new();
-        for val in tbl.sequence_values::<String>().flatten() {
-            if !val.trim().is_empty() {
-                out.push(val);
-            }
-        }
-        if !out.is_empty() {
-            return out;
-        }
+    let types: Vec<String> = crate::settings::get_string_list(lua, "scratch", "file_types")
+        .into_iter()
+        .filter(|v| !v.trim().is_empty())
+        .collect();
+    if !types.is_empty() {
+        return types;
     }
-    let fallback = match setting_get(lua, "default_ext") {
-        Ok(LuaValue::String(s)) => s
-            .to_str()
-            .map(|v| v.to_string())
-            .unwrap_or_else(|_| "md".into()),
-        _ => "md".into(),
-    };
-    vec![fallback]
+    vec![crate::settings::get_string(
+        lua,
+        "scratch",
+        "default_ext",
+        "md",
+    )]
 }
 
 fn effective_preview_lines(lua: &Lua) -> usize {
-    match setting_get(lua, "preview_lines") {
-        Ok(LuaValue::Integer(n)) if n >= 20 => (n.min(500)) as usize,
-        Ok(LuaValue::Number(n)) if n >= 20.0 => (n.floor() as usize).min(500),
-        _ => 200,
-    }
+    let n = crate::settings::get_int(lua, "scratch", "preview_lines", 200);
+    if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
 fn remember_file_type(lua: &Lua, ext: &str) -> LuaResult<()> {
@@ -119,8 +97,13 @@ fn remember_file_type(lua: &Lua, ext: &str) -> LuaResult<()> {
         return Ok(());
     }
     current.push(ext.to_string());
-    let seq = lua.create_sequence_from(current)?;
-    setting_set(lua, "file_types", LuaValue::Table(seq))
+    crate::settings::set_value(
+        lua,
+        "scratch",
+        "file_types",
+        SettingValue::StringList(current),
+        true,
+    )
 }
 
 fn ui_is_open(lua: &Lua) -> bool {

@@ -175,6 +175,7 @@ dependencies = [
  "nvim_scratch",
  "nvim_session",
  "nvim_tree",
+ "toml",
 ]
 
 [[package]]

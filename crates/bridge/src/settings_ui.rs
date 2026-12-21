@@ -31,75 +31,21 @@ fn ensure_state(lua: &Lua) {
     }
 }
 
-fn settings_mod(lua: &Lua) -> LuaResult<LuaTable> {
-    let require: LuaFunction = lua.globals().get("require")?;
-    require.call("config.settings")
-}
-
 fn setting_get(lua: &Lua, plugin_id: &str, key: &str) -> LuaResult<SettingValue> {
-    let s = settings_mod(lua)?;
-    let get: LuaFunction = s.get("get")?;
-    let val: LuaValue = get.call((plugin_id, key))?;
-    lua_to_setting_value(val)
+    Ok(crate::settings::get_value(lua, plugin_id, key)
+        .unwrap_or_else(|| SettingValue::String(String::new())))
 }
 
 fn setting_set(lua: &Lua, plugin_id: &str, key: &str, value: &SettingValue) -> LuaResult<()> {
-    let s = settings_mod(lua)?;
-    let set: LuaFunction = s.get("set")?;
-    let lua_val = setting_value_to_lua(lua, value)?;
-    set.call((plugin_id, key, lua_val))
+    crate::settings::set_value(lua, plugin_id, key, value.clone(), true)
 }
 
 fn config_path(lua: &Lua) -> LuaResult<String> {
-    let s = settings_mod(lua)?;
-    let f: LuaFunction = s.get("config_path")?;
-    f.call(())
+    crate::settings::config_path_str(lua)
 }
 
-struct ConflictEntry {
-    mode: String,
-    lhs: String,
-    actions: Vec<String>,
-}
-
-fn detect_conflicts(lua: &Lua) -> LuaResult<Vec<ConflictEntry>> {
-    let s = settings_mod(lua)?;
-    let f: LuaFunction = s.get("detect_conflicts")?;
-    let tbl: LuaTable = f.call(())?;
-    let mut out = Vec::new();
-    for entry in tbl.sequence_values::<LuaTable>().flatten() {
-        let mode: String = entry.get("mode")?;
-        let lhs: String = entry.get("lhs")?;
-        let actions_tbl: LuaTable = entry.get("actions")?;
-        let actions: Vec<String> = actions_tbl.sequence_values::<String>().flatten().collect();
-        out.push(ConflictEntry { mode, lhs, actions });
-    }
-    Ok(out)
-}
-
-fn lua_to_setting_value(val: LuaValue) -> LuaResult<SettingValue> {
-    match val {
-        LuaValue::Boolean(b) => Ok(SettingValue::Bool(b)),
-        LuaValue::Integer(n) => Ok(SettingValue::Int(n)),
-        LuaValue::Number(n) => Ok(SettingValue::Int(n as i64)),
-        LuaValue::String(s) => Ok(SettingValue::String(s.to_str()?.to_string())),
-        LuaValue::Table(t) => {
-            let list: Vec<String> = t.sequence_values::<String>().flatten().collect();
-            Ok(SettingValue::StringList(list))
-        }
-        _ => Ok(SettingValue::String(String::new())),
-    }
-}
-
-fn setting_value_to_lua(lua: &Lua, val: &SettingValue) -> LuaResult<LuaValue> {
-    match val {
-        SettingValue::Bool(b) => Ok(LuaValue::Boolean(*b)),
-        SettingValue::Int(n) => Ok(LuaValue::Integer(*n)),
-        SettingValue::String(s) => Ok(LuaValue::String(lua.create_string(s)?)),
-        SettingValue::StringList(list) => {
-            Ok(LuaValue::Table(lua.create_sequence_from(list.clone())?))
-        }
-    }
+fn detect_conflicts(lua: &Lua) -> LuaResult<Vec<crate::settings::ConflictEntry>> {
+    Ok(crate::settings::detect_conflicts_raw(lua))
 }
 
 fn format_value(value: &SettingValue, kind: &SettingKind) -> String {
@@ -307,7 +253,7 @@ fn render_right(lua: &Lua) -> LuaResult<()> {
             )?;
 
             if matches!(item.kind, SettingKind::Keymap { .. }) {
-                let conflicts: Vec<ConflictEntry> = detect_conflicts(lua)?
+                let conflicts: Vec<crate::settings::ConflictEntry> = detect_conflicts(lua)?
                     .into_iter()
                     .filter(|c| c.actions.iter().any(|a| a == &action_id))
                     .collect();

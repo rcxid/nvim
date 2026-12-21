@@ -40,6 +40,7 @@ pub struct NvimApi {
     create_autocmd: LuaFunction,
     cmd: LuaTable,
     keymap_set: LuaFunction,
+    keymap_del: LuaFunction,
     fn_getcwd: LuaFunction,
     fn_fnamemodify: LuaFunction,
     fn_fnameescape: LuaFunction,
@@ -92,6 +93,7 @@ impl NvimApi {
             create_autocmd: api.get("nvim_create_autocmd")?,
             cmd: vim.get("cmd")?,
             keymap_set: keymap.get("set")?,
+            keymap_del: keymap.get("del")?,
             fn_getcwd: vfn.get("getcwd")?,
             fn_fnamemodify: vfn.get("fnamemodify")?,
             fn_fnameescape: vfn.get("fnameescape")?,
@@ -302,6 +304,10 @@ impl NvimApi {
         opts: &LuaTable,
     ) -> LuaResult<()> {
         self.keymap_set.call((mode, lhs, rhs, opts))
+    }
+
+    pub fn keymap_del(&self, mode: &str, lhs: &str) -> LuaResult<()> {
+        self.keymap_del.call((mode, lhs))
     }
 
     pub fn getcwd(&self) -> LuaResult<String> {

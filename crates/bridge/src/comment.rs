@@ -3,13 +3,7 @@ use mlua::prelude::*;
 use crate::nvim;
 
 fn effective_pad_space(lua: &Lua) -> bool {
-    let res: LuaResult<LuaValue> = (|| {
-        let require: LuaFunction = lua.globals().get("require")?;
-        let settings: LuaTable = require.call("config.settings")?;
-        let get: LuaFunction = settings.get("get")?;
-        get.call(("comment", "pad_space"))
-    })();
-    !matches!(res, Ok(LuaValue::Boolean(false)))
+    crate::settings::get_bool(lua, "comment", "pad_space", true)
 }
 
 fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {
