@@ -29,6 +29,14 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
                     row.set("expanded", node.expanded)?;
                     out.set(idx + 1, row)?;
                 }
+
+                // Also expose the propagated Git status for `root` itself.
+                if let Some(ref map) = git_map {
+                    let root_key = root.replace('\\', "/");
+                    if let Some(status) = map.get(&root_key) {
+                        out.set("root_git_status", status.as_str())?;
+                    }
+                }
                 Ok(out)
             },
         )?,

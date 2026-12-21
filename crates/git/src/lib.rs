@@ -26,21 +26,14 @@ impl GitStatus {
         }
     }
 
-    fn priority(self) -> u8 {
-        match self {
-            Self::Added => 1,
-            Self::Untracked => 2,
-            Self::Deleted => 3,
-            Self::Modified => 4,
-            Self::Conflict => 5,
-        }
-    }
-
     fn merge(self, other: Self) -> Self {
-        if other.priority() > self.priority() {
-            other
-        } else {
-            self
+        use GitStatus::*;
+        match (self, other) {
+            (Conflict, _) | (_, Conflict) => Conflict,
+            (a, b) if a == b => a,
+            (Added, Untracked) | (Untracked, Added) => Untracked,
+            // Any mix involving Modified, or additions mixed with deletions, becomes Modified.
+            _ => Modified,
         }
     }
 }
@@ -112,14 +105,17 @@ pub fn parse_porcelain_z(repo_root: &Path, raw: &str) -> HashMap<String, GitStat
         let full_path: PathBuf = repo_root.join(rel_path);
         update_status(&mut map, normalize_path(&full_path), status);
 
-        // Propagate upward to every parent directory strictly below `repo_root`.
+        // Propagate upward to every parent directory up to and including `repo_root`.
         let mut parent = full_path.parent();
         while let Some(dir) = parent {
             let dir_norm = normalize_path(dir);
-            if dir_norm == root_norm || dir_norm.is_empty() {
+            if dir_norm.is_empty() {
                 break;
             }
-            update_status(&mut map, dir_norm, status);
+            update_status(&mut map, dir_norm.clone(), status);
+            if dir_norm == root_norm {
+                break;
+            }
             parent = dir.parent();
         }
     }
@@ -195,7 +191,33 @@ mod tests {
         assert_eq!(map.get("/repo/deleted.rs"), Some(&GitStatus::Deleted));
         assert_eq!(map.get("/repo/conflict.rs"), Some(&GitStatus::Conflict));
         assert_eq!(map.get("/repo/added.rs"), Some(&GitStatus::Added));
-        assert_eq!(map.get("/repo"), None);
+        // `repo` root contains Conflict -> Conflict wins
+        assert_eq!(map.get("/repo"), Some(&GitStatus::Conflict));
+    }
+
+    #[test]
+    fn directory_merge_rules_cover_mixed_states() {
+        let root = Path::new("/repo");
+
+        // Only additions (A + ??) -> green (Untracked/Added)
+        let adds = parse_porcelain_z(root, "A  dir/a.rs\0?? dir/b.rs\0");
+        assert_eq!(adds.get("/repo/dir"), Some(&GitStatus::Untracked));
+        assert_eq!(adds.get("/repo"), Some(&GitStatus::Untracked));
+
+        // Only deletions -> red (Deleted)
+        let dels = parse_porcelain_z(root, " D dir/a.rs\0");
+        assert_eq!(dels.get("/repo/dir"), Some(&GitStatus::Deleted));
+        assert_eq!(dels.get("/repo"), Some(&GitStatus::Deleted));
+
+        // Add + Delete -> yellow (Modified)
+        let add_del = parse_porcelain_z(root, "A  dir/a.rs\0 D dir/b.rs\0");
+        assert_eq!(add_del.get("/repo/dir"), Some(&GitStatus::Modified));
+        assert_eq!(add_del.get("/repo"), Some(&GitStatus::Modified));
+
+        // Add + Delete + Modify -> yellow (Modified)
+        let all_mix = parse_porcelain_z(root, "A  dir/a.rs\0 D dir/b.rs\0 M dir/c.rs\0");
+        assert_eq!(all_mix.get("/repo/dir"), Some(&GitStatus::Modified));
+        assert_eq!(all_mix.get("/repo"), Some(&GitStatus::Modified));
     }
 
     #[test]

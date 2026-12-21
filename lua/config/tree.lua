@@ -93,8 +93,14 @@ function M.refresh()
   local root_label = M.root_name()
   local root_prefix = _root_expanded and "▾ " or "▸ "
   local root_text = root_prefix .. root_label
+  local root_git_hl = raw_nodes.root_git_status and git_hl_group(raw_nodes.root_git_status) or nil
   table.insert(lines, root_text)
-  table.insert(hls, { line = 0, col_start = 0, col_end = #root_text, group = "Title" })
+  table.insert(hls, {
+    line = 0,
+    col_start = 0,
+    col_end = #root_text,
+    group = root_git_hl or "Title",
+  })
   _nodes[1] = {
     path = root,
     name = root_label,
@@ -108,19 +114,24 @@ function M.refresh()
     for _, node in ipairs(raw_nodes) do
       local indent = string.rep("  ", node.depth + 1)
       local prefix = node.is_dir and (node.expanded and "▾ " or "▸ ") or "  "
-      local base = indent .. prefix .. node.name
-      local status = node.git_status
-      local text = status and (base .. " " .. status) or base
+      local text = indent .. prefix .. node.name
       local row = #lines
       table.insert(lines, text)
-      local git_hl = status and git_hl_group(status) or nil
+      local git_hl = node.git_status and git_hl_group(node.git_status) or nil
       if node.is_dir then
-        table.insert(hls, { line = row, col_start = #indent, col_end = #base, group = "Directory" })
+        table.insert(hls, {
+          line = row,
+          col_start = #indent,
+          col_end = #text,
+          group = git_hl or "Directory",
+        })
       elseif git_hl then
-        table.insert(hls, { line = row, col_start = #indent + #prefix, col_end = #base, group = git_hl })
-      end
-      if git_hl and status then
-        table.insert(hls, { line = row, col_start = #base + 1, col_end = #text, group = git_hl })
+        table.insert(hls, {
+          line = row,
+          col_start = #indent + #prefix,
+          col_end = #text,
+          group = git_hl,
+        })
       end
       _nodes[#lines] = node
     end
