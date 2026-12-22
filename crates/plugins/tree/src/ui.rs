@@ -522,6 +522,35 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
         })?,
     )?;
     api.create_autocmd("VimEnter", &enter_opts)?;
+
+    // Keep the tree sidebar at its configured width whenever another normal window exists
+    // (e.g. after splitting from a solo tree window via scratch, finder, or `:vsplit`).
+    let resize_guard = lua.create_function(|lua, ()| {
+        let tree_win = nvim::state_ref::<TreeState>(lua)?.win;
+        let Some(win) = tree_win else {
+            return Ok(());
+        };
+        let api = nvim::api(lua)?;
+        if !api.win_is_valid(win).unwrap_or(false) {
+            return Ok(());
+        }
+        if api.find_editor_win(lua, Some(win))?.is_some() {
+            let target_w = effective_width(lua);
+            if api.win_get_width(win).unwrap_or(target_w) != target_w {
+                let _ = api.win_set_width(win, target_w);
+            }
+        }
+        Ok(())
+    })?;
+    let win_new_opts = lua.create_table_with_capacity(0, 2)?;
+    win_new_opts.set("group", augroup)?;
+    win_new_opts.set("callback", resize_guard.clone())?;
+    api.create_autocmd("WinNew", &win_new_opts)?;
+
+    let buf_enter_opts = lua.create_table_with_capacity(0, 2)?;
+    buf_enter_opts.set("group", augroup)?;
+    buf_enter_opts.set("callback", resize_guard)?;
+    api.create_autocmd("BufWinEnter", &buf_enter_opts)?;
     Ok(())
 }
 

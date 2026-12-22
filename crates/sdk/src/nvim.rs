@@ -453,6 +453,7 @@ impl NvimApi {
         }
         let escaped = self.fnameescape(path)?;
         self.cmd(&format!("edit {escaped}"))?;
+        let _ = self.cmd("redrawtabline");
 
         if let Some(l) = line.filter(|&l| l > 0) {
             let win = self.get_current_win()?;
