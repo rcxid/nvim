@@ -47,11 +47,11 @@ pub fn plugin_spec() -> PluginSpec {
             SettingItem {
                 key: keys::TOGGLE.key.into(),
                 label: "Toggle terminal".into(),
-                description: "Toggle show/hide using the default mode.".into(),
+                description: "Toggle show/hide using the default mode (n/i/t).".into(),
                 kind: SettingKind::Keymap {
-                    modes: vec!["n".into()],
+                    modes: vec!["n".into(), "i".into(), "t".into()],
                 },
-                default: SettingValue::StringList(vec!["<leader>tt".into()]),
+                default: SettingValue::StringList(vec!["<C-\\>".into()]),
             },
             SettingItem {
                 key: keys::TOGGLE_FLOAT.key.into(),

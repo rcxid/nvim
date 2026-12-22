@@ -25,7 +25,7 @@ crates/plugins/terminal/
 |---|---|---|---|
 | `shell` | `String` | `""` | 自定义 shell 路径或名称（如 `/bin/zsh`、`/bin/fish`、`pwsh`）；**留空表示使用系统默认 shell**（Neovim `vim.o.shell` / `$SHELL`） |
 | `mode` | `Enum(["float", "bottom"])` | `"float"` | 默认打开方式：悬浮窗口 / 编辑区下方分屏 |
-| `toggle` | `Keymap` (`["n"]`) | `["<leader>tt"]` | 按默认模式切换显示 / 隐藏当前终端 |
+| `toggle` | `Keymap` (`["n", "i", "t"]`) | `["<C-\\>"]` | 按默认模式切换显示 / 隐藏当前终端（跨模式秒开/秒隐藏） |
 | `toggle_float` | `Keymap` (`["n"]`) | `["<leader>tf"]` | 以悬浮模式切换显示 / 隐藏当前终端 |
 | `toggle_bottom` | `Keymap` (`["n"]`) | `["<leader>tb"]` | 以底部分屏模式切换显示 / 隐藏当前终端 |
 | `float_width` | `Int` (`40..=100`) | `80` | 悬浮模式宽度百分比（相对屏幕） |
