@@ -4,8 +4,12 @@ use std::path::Path;
 
 use anyhow::Context;
 use mlua::prelude::*;
+use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
-use nvim_ui::split_float;
+use nvim_ui::{
+    renderer::{PaneView, apply_pane_view},
+    split_float,
+};
 
 use crate::{ScratchFile, ScratchPlugin};
 
@@ -113,25 +117,6 @@ fn ui_is_open(lua: &Lua) -> bool {
         .unwrap_or(false)
 }
 
-fn make_hl(lua: &Lua, line: i64, col_start: i64, col_end: i64, group: &str) -> LuaResult<LuaTable> {
-    let hl = lua.create_table_with_capacity(0, 4)?;
-    hl.set("line", line)?;
-    hl.set("col_start", col_start)?;
-    hl.set("col_end", col_end)?;
-    hl.set("group", group)?;
-    Ok(hl)
-}
-
-fn set_pane_lines(
-    ui: &LuaTable,
-    side: &str,
-    lines: Vec<String>,
-    hls: Option<LuaTable>,
-) -> LuaResult<()> {
-    let set_lines: LuaFunction = ui.get("set_lines")?;
-    set_lines.call((side, lines, hls))
-}
-
 fn current_file(lua: &Lua) -> LuaResult<Option<ScratchFile>> {
     if !ui_is_open(lua) {
         return Ok(None);
@@ -159,50 +144,44 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
         .context("scratch UI is not open")
         .map_err(nvim::to_lua_err)?;
     let right_buf: i64 = ui.get("right_buf")?;
+    let ns: i64 = ui.get("ns")?;
 
     let Some(file) = current_file(lua)? else {
-        let msg1 = "No scratch file selected.";
-        let msg2 = "Press n to create one.";
-        nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
-        let hls = lua.create_sequence_from([
-            // safe: static ASCII message lengths fit well within i64.
-            make_hl(lua, 0, 0, msg1.len() as i64, "Comment")?,
-            make_hl(lua, 2, 0, msg2.len() as i64, "Comment")?,
-        ])?;
-        return set_pane_lines(
-            &ui,
-            "right",
-            vec![msg1.to_string(), String::new(), msg2.to_string()],
-            Some(hls),
-        );
+        let view = PaneView::from_lines(vec![
+            StyledLine::styled("No scratch file selected.", "Comment"),
+            StyledLine::empty(),
+            StyledLine::styled("Press n to create one.", "Comment"),
+        ])
+        .with_filetype("");
+        return apply_pane_view(lua, right_buf, None, ns, &view);
     };
 
     match crate::read_preview(&file.path, effective_preview_lines(lua)) {
         Err(err) => {
-            let err_lines: Vec<String> = format!("Preview error: {err}")
+            let err_lines: Vec<StyledLine> = format!("Preview error: {err}")
                 .lines()
-                .map(ToString::to_string)
+                .enumerate()
+                .map(|(idx, text)| {
+                    if idx == 0 {
+                        StyledLine::styled(text, "DiagnosticError")
+                    } else {
+                        StyledLine::plain(text)
+                    }
+                })
                 .collect();
-            // safe: single preview error line byte length fits well within i64.
-            let first_len = err_lines.first().map_or(0, |s| s.len()) as i64;
-            nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
-            let hls =
-                lua.create_sequence_from([make_hl(lua, 0, 0, first_len, "DiagnosticError")?])?;
-            set_pane_lines(&ui, "right", err_lines, Some(hls))
+            let view = PaneView::from_lines(err_lines).with_filetype("");
+            apply_pane_view(lua, right_buf, None, ns, &view)
         }
         Ok(lines) if lines.is_empty() => {
-            let msg = "(empty file)";
-            nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
-            let hls =
-                // safe: static ASCII message length fits well within i64.
-                lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
-            set_pane_lines(&ui, "right", vec![msg.to_string()], Some(hls))
+            let view = PaneView::from_lines(vec![StyledLine::styled("(empty file)", "Comment")])
+                .with_filetype("");
+            apply_pane_view(lua, right_buf, None, ns, &view)
         }
         Ok(lines) => {
-            set_pane_lines(&ui, "right", lines, None)?;
-            let api = nvim::api(lua)?;
-            let ft = api.detect_filetype(lua, &file.path)?;
-            api.set_buf_option(lua, right_buf, "filetype", ft)
+            let ft = nvim::api(lua)?.detect_filetype(lua, &file.path)?;
+            let styled = lines.into_iter().map(StyledLine::plain).collect();
+            let view = PaneView::from_lines(styled).with_filetype(ft);
+            apply_pane_view(lua, right_buf, None, ns, &view)
         }
     }
 }
@@ -216,7 +195,9 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         .clone()
         .context("scratch UI is not open")
         .map_err(nvim::to_lua_err)?;
+    let left_buf: i64 = ui.get("left_buf")?;
     let left_win: i64 = ui.get("left_win")?;
+    let ns: i64 = ui.get("ns")?;
     let prev_line = if preserve_cursor {
         nvim::api(lua)?.win_get_cursor(left_win)?.row
     } else {
@@ -225,41 +206,32 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
 
     let dir = scratch_dir(lua)?;
     let files = crate::list_files(&dir);
-    let file_count = files.len();
 
     if files.is_empty() {
         nvim::state_mut::<ScratchState>(lua)?.files.clear();
-        let msg = "(no scratch files yet - press n to create)";
-        // safe: static ASCII message length fits well within i64.
-        let hls = lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
-        set_pane_lines(&ui, "left", vec![msg.to_string()], Some(hls))?;
+        let view = PaneView::from_lines(vec![StyledLine::styled(
+            "(no scratch files yet - press n to create)",
+            "Comment",
+        )]);
+        apply_pane_view(lua, left_buf, None, ns, &view)?;
         return render_preview(lua);
     }
 
-    let mut lines = Vec::with_capacity(file_count);
-    let hls = lua.create_table()?;
-    for (idx, file) in files.iter().enumerate() {
+    let mut lines = Vec::with_capacity(files.len());
+    for file in &files {
         let meta = format!(
             "{}  {}",
             format_size(file.size),
             format_mtime(lua, file.modified_secs)
         );
-        let line = format!(" {:<24}  {}", file.name, meta);
-        // safe: `line` contains `meta` and list line count/byte lengths fit well within i64.
-        let meta_start = (line.len() - meta.len()) as i64;
-        hls.set(
-            idx + 1,
-            make_hl(lua, idx as i64, meta_start, line.len() as i64, "Comment")?,
-        )?;
-        lines.push(line);
+        lines.push(StyledLine::plain(format!(" {:<24}  ", file.name)).push_styled(meta, "Comment"));
     }
 
     nvim::state_mut::<ScratchState>(lua)?.files = files;
 
-    set_pane_lines(&ui, "left", lines, Some(hls))?;
-    // safe: scratch file list count fits well within i64.
-    let target = prev_line.clamp(1, file_count as i64);
-    nvim::api(lua)?.win_set_cursor(lua, left_win, target, 0)?;
+    let target = usize::try_from(prev_line).unwrap_or(1);
+    let view = PaneView::from_lines(lines).with_cursor_row(target);
+    apply_pane_view(lua, left_buf, Some(left_win), ns, &view)?;
     render_preview(lua)
 }
 

@@ -2,9 +2,15 @@
 
 use anyhow::Context;
 use mlua::prelude::*;
-use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
+use nvim_core_types::{
+    render::{Span, StyledLine},
+    settings::{PluginSpec, SettingItem, SettingKind, SettingValue},
+};
 use nvim_sdk::nvim;
-use nvim_ui::split_float;
+use nvim_ui::{
+    renderer::{PaneView, apply_pane_view},
+    split_float,
+};
 
 #[derive(Clone)]
 enum Entry {
@@ -102,25 +108,6 @@ fn ui_is_open(lua: &Lua) -> bool {
         .unwrap_or(false)
 }
 
-fn make_hl(lua: &Lua, line: i64, col_start: i64, col_end: i64, group: &str) -> LuaResult<LuaTable> {
-    let hl = lua.create_table_with_capacity(0, 4)?;
-    hl.set("line", line)?;
-    hl.set("col_start", col_start)?;
-    hl.set("col_end", col_end)?;
-    hl.set("group", group)?;
-    Ok(hl)
-}
-
-fn set_pane_lines(
-    ui: &LuaTable,
-    side: &str,
-    lines: Vec<String>,
-    hls: Option<LuaTable>,
-) -> LuaResult<()> {
-    let set_lines: LuaFunction = ui.get("set_lines")?;
-    set_lines.call((side, lines, hls))
-}
-
 fn current_entry(lua: &Lua) -> LuaResult<Option<Entry>> {
     if !ui_is_open(lua) {
         return Ok(None);
@@ -148,77 +135,70 @@ fn render_right(lua: &Lua) -> LuaResult<()> {
         .clone()
         .context("settings UI is not open")
         .map_err(nvim::to_lua_err)?;
+    let right_buf: i64 = ui.get("right_buf")?;
+    let ns: i64 = ui.get("ns")?;
     let entry = current_entry(lua)?;
 
-    let mut lines: Vec<String> = Vec::new();
-    let hls = lua.create_table()?;
-    let mut hl_idx = 1;
-
-    let mut add_line = |text: String, group: Option<&str>| -> LuaResult<()> {
-        // safe: UI buffer line count and byte lengths fit well within i64.
-        let row = lines.len() as i64;
-        let len = text.len() as i64;
-        lines.push(text);
+    let mut lines: Vec<StyledLine> = Vec::new();
+    let mut add_line = |text: String, group: Option<&'static str>| {
         if let Some(g) = group {
-            if len > 0 {
-                hls.set(hl_idx, make_hl(lua, row, 0, len, g)?)?;
-                hl_idx += 1;
-            }
+            lines.push(StyledLine::styled(text, g));
+        } else {
+            lines.push(StyledLine::plain(text));
         }
-        Ok(())
     };
 
     match entry {
         None => {
-            add_line("No setting selected.".into(), Some("Comment"))?;
+            add_line("No setting selected.".into(), Some("Comment"));
         }
         Some(Entry::Header { spec }) => {
-            add_line(format!("{} ({})", spec.name, spec.id), Some("Title"))?;
-            add_line(String::new(), None)?;
+            add_line(format!("{} ({})", spec.name, spec.id), Some("Title"));
+            add_line(String::new(), None);
             add_line(
                 format!("Settings count: {}", spec.settings.len()),
                 Some("Comment"),
-            )?;
-            add_line(String::new(), None)?;
+            );
+            add_line(String::new(), None);
             add_line(
                 "Move to an item with j/k to inspect or edit.".into(),
                 Some("Comment"),
-            )?;
+            );
         }
         Some(Entry::Item { spec, item }) => {
             let action_id = format!("{}.{}", spec.id, item.key);
             let value = setting_get(lua, &spec.id, &item.key)?;
             let modified = value != item.default;
 
-            add_line(action_id.clone(), Some("Title"))?;
-            add_line(String::new(), None)?;
-            add_line(item.label.clone(), Some("Normal"))?;
+            add_line(action_id.clone(), Some("Title"));
+            add_line(String::new(), None);
+            add_line(item.label.clone(), Some("Normal"));
             if !item.description.is_empty() {
-                add_line(item.description.clone(), Some("Comment"))?;
+                add_line(item.description.clone(), Some("Comment"));
             }
-            add_line(String::new(), None)?;
+            add_line(String::new(), None);
 
             add_line(
                 format!("Type:     {}", kind_name(&item.kind)),
                 Some("Identifier"),
-            )?;
+            );
             match &item.kind {
                 SettingKind::Keymap { modes } => {
                     add_line(
                         format!("Modes:    {}", modes.join(", ")),
                         Some("Identifier"),
-                    )?;
+                    );
                 }
                 SettingKind::Enum { options } => {
                     add_line(
                         format!("Options:  {}", options.join(", ")),
                         Some("Identifier"),
-                    )?;
+                    );
                 }
                 SettingKind::Int { min, max } => {
                     let min_s = min.map_or("-inf".to_string(), |v| v.to_string());
                     let max_s = max.map_or("+inf".to_string(), |v| v.to_string());
-                    add_line(format!("Range:    {min_s} .. {max_s}"), Some("Identifier"))?;
+                    add_line(format!("Range:    {min_s} .. {max_s}"), Some("Identifier"));
                 }
                 _ => {}
             }
@@ -232,18 +212,18 @@ fn render_right(lua: &Lua) -> LuaResult<()> {
             add_line(
                 format!("Current:  {}", format_value(&value, &item.kind)),
                 Some(val_group),
-            )?;
+            );
             add_line(
                 format!("Default:  {}", format_value(&item.default, &item.kind)),
                 Some("Comment"),
-            )?;
+            );
             add_line(
                 format!(
                     "Status:   {}",
                     if modified { "modified" } else { "default" }
                 ),
                 Some(status_group),
-            )?;
+            );
 
             if matches!(item.kind, SettingKind::Keymap { .. }) {
                 let conflicts: Vec<nvim_sdk::settings::ConflictEntry> = detect_conflicts(lua)?
@@ -251,28 +231,29 @@ fn render_right(lua: &Lua) -> LuaResult<()> {
                     .filter(|c| c.actions.iter().any(|a| a == &action_id))
                     .collect();
                 if !conflicts.is_empty() {
-                    add_line(String::new(), None)?;
-                    add_line("Conflicts:".into(), Some("DiagnosticError"))?;
+                    add_line(String::new(), None);
+                    add_line("Conflicts:".into(), Some("DiagnosticError"));
                     for c in conflicts {
                         add_line(
                             format!("  [{}] {} -> {}", c.mode, c.lhs, c.actions.join(", ")),
                             Some("DiagnosticError"),
-                        )?;
+                        );
                     }
                 }
             }
         }
     }
 
-    add_line(String::new(), None)?;
-    add_line("────────────────────────────────".into(), Some("Comment"))?;
-    add_line(format!("Config: {}", config_path(lua)?), Some("Comment"))?;
+    add_line(String::new(), None);
+    add_line("────────────────────────────────".into(), Some("Comment"));
+    add_line(format!("Config: {}", config_path(lua)?), Some("Comment"));
     add_line(
         "Keys:   Enter/e edit  r reset  q close".into(),
         Some("Comment"),
-    )?;
+    );
 
-    set_pane_lines(&ui, "right", lines, Some(hls))
+    let view = PaneView::from_lines(lines);
+    apply_pane_view(lua, right_buf, None, ns, &view)
 }
 
 fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
@@ -284,9 +265,11 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         .clone()
         .context("settings UI is not open")
         .map_err(nvim::to_lua_err)?;
+    let left_buf: i64 = ui.get("left_buf")?;
     let left_win: i64 = ui.get("left_win")?;
+    let ns: i64 = ui.get("ns")?;
     let prev_line = if preserve_cursor {
-        Some(nvim::api(lua)?.win_get_cursor(left_win)?.row)
+        usize::try_from(nvim::api(lua)?.win_get_cursor(left_win)?.row).ok()
     } else {
         None
     };
@@ -294,28 +277,16 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     let schemas = collect_schemas(lua);
     let conflicts = detect_conflicts(lua)?;
 
-    let mut lines: Vec<String> = Vec::new();
+    let mut lines: Vec<StyledLine> = Vec::new();
     let mut entries: Vec<Option<Entry>> = Vec::new();
-    let hls = lua.create_table()?;
-    let mut hl_idx = 1;
 
     for (s_idx, spec) in schemas.iter().enumerate() {
-        // safe: UI buffer line count fits well within i64.
-        let header_row = lines.len() as i64;
-        let header_text = format!("▾ {}", spec.name);
-        hls.set(
-            hl_idx,
-            // safe: header byte length fits well within i64.
-            make_hl(lua, header_row, 0, header_text.len() as i64, "Title")?,
-        )?;
-        hl_idx += 1;
-        lines.push(header_text);
+        lines.push(StyledLine::styled(format!("▾ {}", spec.name), "Title"));
         entries.push(Some(Entry::Header { spec: spec.clone() }));
 
         for item in &spec.settings {
             let value = setting_get(lua, &spec.id, &item.key)?;
             let modified = value != item.default;
-            let marker = if modified { "*" } else { " " };
             let val_str = format_value(&value, &item.kind);
             let action_id = format!("{}.{}", spec.id, item.key);
             let has_conflict = matches!(item.kind, SettingKind::Keymap { .. })
@@ -323,15 +294,6 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
                     .iter()
                     .any(|c| c.actions.iter().any(|a| a == &action_id));
 
-            let prefix = format!("  {marker} {:<22} ", item.label);
-            let row_text = format!("{prefix}{val_str}");
-            // safe: UI buffer line count fits well within i64.
-            let row_idx = lines.len() as i64;
-
-            if modified {
-                hls.set(hl_idx, make_hl(lua, row_idx, 2, 3, "DiagnosticWarn")?)?;
-                hl_idx += 1;
-            }
             let val_group = if has_conflict {
                 "DiagnosticError"
             } else if modified {
@@ -339,20 +301,17 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
             } else {
                 "String"
             };
-            hls.set(
-                hl_idx,
-                make_hl(
-                    lua,
-                    row_idx,
-                    // safe: rendered row byte offsets fit well within i64.
-                    prefix.len() as i64,
-                    row_text.len() as i64,
-                    val_group,
-                )?,
-            )?;
-            hl_idx += 1;
-
-            lines.push(row_text);
+            let marker = if modified {
+                Span::styled("*", "DiagnosticWarn")
+            } else {
+                Span::plain(" ")
+            };
+            lines.push(
+                StyledLine::plain("  ")
+                    .push(marker)
+                    .push_plain(format!(" {:<22} ", item.label))
+                    .push_styled(val_str, val_group),
+            );
             entries.push(Some(Entry::Item {
                 spec: spec.clone(),
                 item: item.clone(),
@@ -360,32 +319,29 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         }
 
         if s_idx + 1 < schemas.len() {
-            lines.push(String::new());
+            lines.push(StyledLine::empty());
             entries.push(None);
         }
     }
 
     if lines.is_empty() {
-        lines.push("No configurable plugins registered.".into());
+        lines.push(StyledLine::plain("No configurable plugins registered."));
     }
 
-    // safe: UI buffer line count fits well within i64.
-    let line_count = lines.len() as i64;
+    let line_count = lines.len();
     let first_item_line = entries
         .iter()
         .position(|e| matches!(e, Some(Entry::Item { .. })))
-        // safe: UI buffer line index fits well within i64.
-        .map_or(1, |idx| (idx + 1) as i64);
+        .map_or(1, |idx| idx + 1);
 
     nvim::state_mut::<SettingsUiState>(lua)?.entries = entries;
-
-    set_pane_lines(&ui, "left", lines, Some(hls))?;
 
     let target_line = match prev_line {
         Some(l) if l >= 1 && l <= line_count => l,
         _ => first_item_line,
     };
-    nvim::api(lua)?.win_set_cursor(lua, left_win, target_line, 0)?;
+    let view = PaneView::from_lines(lines).with_cursor_row(target_line);
+    apply_pane_view(lua, left_buf, Some(left_win), ns, &view)?;
     render_right(lua)
 }
 
