@@ -7,7 +7,7 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
-    components::{Confirm, ConfirmOpts, InputOpts, MenuOpts, PreviewOpts},
+    components::{Confirm, ConfirmOpts, InputOpts, MenuOpts, PreviewOpts, Toast},
     layout::{Size, WinRect},
     renderer::PaneView,
 };
@@ -291,7 +291,7 @@ fn create_with_ext_inner(
     let safe_ext = match crate::normalize_ext(ext) {
         Ok(e) => e,
         Err(err) => {
-            nvim::api(lua)?.notify_warn(&format!("nvim_core: {err}"))?;
+            Toast::error(lua, &err)?;
             return Ok(None);
         }
     };
@@ -301,9 +301,16 @@ fn create_with_ext_inner(
     let dir = scratch_dir(lua)?;
     let today = today_local(lua)?;
     match crate::create_file_with_date(&dir, name, &safe_ext, &today) {
-        Ok(path) => Ok(Some(path)),
+        Ok(path) => {
+            let file_name = Path::new(&path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&path);
+            let _ = Toast::success(lua, &format!("Created {file_name}"));
+            Ok(Some(path))
+        }
         Err(err) => {
-            nvim::api(lua)?.notify_warn(&format!("nvim_core: {err}"))?;
+            Toast::error(lua, &err)?;
             Ok(None)
         }
     }
@@ -695,14 +702,16 @@ fn delete_selected_inner(lua: &Lua) -> LuaResult<()> {
         format!("Delete {}?", file.name)
     };
     let target = file.path;
+    let deleted_name = file.name.clone();
     let on_confirm = lua.create_function(move |lua, ()| {
         let dir = scratch_dir(lua)?;
         if let Err(err) = crate::delete_file(&dir, &target) {
-            nvim::api(lua)?.notify_warn(&format!("nvim_core: {err}"))?;
+            Toast::error(lua, &err)?;
             return Ok(());
         }
         wipe_file_buffers(lua, &target)?;
-        render_list(lua, true)
+        render_list(lua, true)?;
+        Toast::info(lua, &format!("Deleted {deleted_name}"))
     })?;
     Confirm::open(
         lua,
