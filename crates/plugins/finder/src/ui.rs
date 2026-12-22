@@ -4,8 +4,12 @@ use std::path::Path;
 
 use anyhow::Context;
 use mlua::prelude::*;
+use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
-use nvim_ui::split_float;
+use nvim_ui::{
+    renderer::{PaneView, apply_pane_view},
+    split_float,
+};
 
 use crate::FinderPlugin;
 
@@ -80,25 +84,6 @@ fn ui_is_open(lua: &Lua) -> bool {
         .unwrap_or(false)
 }
 
-fn make_hl(lua: &Lua, line: i64, col_start: i64, col_end: i64, group: &str) -> LuaResult<LuaTable> {
-    let hl = lua.create_table_with_capacity(0, 4)?;
-    hl.set("line", line)?;
-    hl.set("col_start", col_start)?;
-    hl.set("col_end", col_end)?;
-    hl.set("group", group)?;
-    Ok(hl)
-}
-
-fn set_pane_lines(
-    ui: &LuaTable,
-    side: &str,
-    lines: Vec<String>,
-    hls: Option<LuaTable>,
-) -> LuaResult<()> {
-    let set_lines: LuaFunction = ui.get("set_lines")?;
-    set_lines.call((side, lines, hls))
-}
-
 fn render_preview(lua: &Lua) -> LuaResult<()> {
     if !ui_is_open(lua) {
         return Ok(());
@@ -124,6 +109,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
 
     let right_buf: i64 = ui.get("right_buf")?;
     let right_win: i64 = ui.get("right_win")?;
+    let ns: i64 = ui.get("ns")?;
 
     let Some(match_item) = selected_item else {
         let msg = if mode == FinderMode::Grep {
@@ -131,10 +117,8 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
         } else {
             "No matching files."
         };
-        nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
-        // safe: static ASCII message length fits well within i64.
-        let hls = lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
-        return set_pane_lines(&ui, "right", vec![msg.to_string()], Some(hls));
+        let view = PaneView::from_lines(vec![StyledLine::styled(msg, "Comment")]).with_filetype("");
+        return apply_pane_view(lua, right_buf, None, ns, &view);
     };
 
     let abs_path = Path::new(&root)
@@ -153,75 +137,71 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
     let skip_binary = FinderPlugin::settings(lua).get(crate::keys::SKIP_BINARY);
     match crate::read_preview_with_options(&abs_path, max_lines, skip_binary) {
         Err(err) => {
-            let err_lines: Vec<String> = format!("Preview error: {err}")
+            let err_lines: Vec<StyledLine> = format!("Preview error: {err}")
                 .lines()
-                .map(ToString::to_string)
+                .enumerate()
+                .map(|(idx, text)| {
+                    if idx == 0 {
+                        StyledLine::styled(text, "DiagnosticError")
+                    } else {
+                        StyledLine::plain(text)
+                    }
+                })
                 .collect();
-            // safe: single preview error line byte length fits well within i64.
-            let first_len = err_lines.first().map_or(0, |s| s.len()) as i64;
-            nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
-            let hls =
-                lua.create_sequence_from([make_hl(lua, 0, 0, first_len, "DiagnosticError")?])?;
-            set_pane_lines(&ui, "right", err_lines, Some(hls))
+            let view = PaneView::from_lines(err_lines).with_filetype("");
+            apply_pane_view(lua, right_buf, None, ns, &view)
         }
         Ok(crate::PreviewContent::Binary) => {
-            let msg = "(binary file - preview skipped)";
-            nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
-            let hls =
-                // safe: static ASCII message length fits well within i64.
-                lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
-            set_pane_lines(&ui, "right", vec![msg.to_string()], Some(hls))
+            let view = PaneView::from_lines(vec![StyledLine::styled(
+                "(binary file - preview skipped)",
+                "Comment",
+            )])
+            .with_filetype("");
+            apply_pane_view(lua, right_buf, None, ns, &view)
         }
         Ok(crate::PreviewContent::Text(lines)) => {
             if lines.is_empty() {
-                let msg = "(empty file)";
-                nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
-                let hls =
-                    // safe: static ASCII message length fits well within i64.
-                    lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
-                return set_pane_lines(&ui, "right", vec![msg.to_string()], Some(hls));
+                let view =
+                    PaneView::from_lines(vec![StyledLine::styled("(empty file)", "Comment")])
+                        .with_filetype("");
+                return apply_pane_view(lua, right_buf, None, ns, &view);
             }
 
-            let hls = if mode == FinderMode::Grep {
-                match match_item.line {
-                    Some(l) if l >= 1 && l <= lines.len() => {
-                        Some(lua.create_sequence_from([make_hl(
-                            lua,
-                            // safe: `l` is guarded by `1 <= l <= lines.len()`, which fits well within i64.
-                            (l - 1) as i64,
-                            0,
-                            lines[l - 1].len() as i64,
-                            "Search",
-                        )?])?)
-                    }
-                    _ => None,
-                }
-            } else {
-                None
-            };
+            let match_line = (mode == FinderMode::Grep)
+                .then_some(match_item.line)
+                .flatten()
+                .filter(|l| *l >= 1 && *l <= lines.len());
 
-            set_pane_lines(&ui, "right", lines.clone(), hls)?;
-            let api = nvim::api(lua)?;
-            let ft = api.detect_filetype(lua, &abs_path)?;
-            api.set_buf_option(lua, right_buf, "filetype", ft)?;
-
-            if mode == FinderMode::Grep {
-                if let Some(l) = match_item.line {
-                    if l >= 1 && l <= lines.len() {
-                        // safe: `l` is guarded by `1 <= l <= lines.len()`, which fits well within i64.
-                        let _ = api.win_set_cursor(lua, right_win, l as i64, 0);
-                        let vim: LuaTable = lua.globals().get("vim")?;
-                        let api_tbl: LuaTable = vim.get("api")?;
-                        let win_call: LuaFunction = api_tbl.get("nvim_win_call")?;
-                        let _ = win_call.call::<()>((
-                            right_win,
-                            lua.create_function(|lua, ()| {
-                                let _ = nvim::api(lua)?.cmd("normal! zz");
-                                Ok(())
-                            })?,
-                        ));
+            let styled: Vec<StyledLine> = lines
+                .into_iter()
+                .enumerate()
+                .map(|(idx, text)| {
+                    if match_line == Some(idx + 1) {
+                        StyledLine::styled(text, "Search")
+                    } else {
+                        StyledLine::plain(text)
                     }
-                }
+                })
+                .collect();
+
+            let ft = nvim::api(lua)?.detect_filetype(lua, &abs_path)?;
+            let mut view = PaneView::from_lines(styled).with_filetype(ft);
+            if let Some(l) = match_line {
+                view = view.with_cursor_row(l);
+            }
+            apply_pane_view(lua, right_buf, Some(right_win), ns, &view)?;
+
+            if match_line.is_some() {
+                let vim: LuaTable = lua.globals().get("vim")?;
+                let api_tbl: LuaTable = vim.get("api")?;
+                let win_call: LuaFunction = api_tbl.get("nvim_win_call")?;
+                let _ = win_call.call::<()>((
+                    right_win,
+                    lua.create_function(|lua, ()| {
+                        let _ = nvim::api(lua)?.cmd("normal! zz");
+                        Ok(())
+                    })?,
+                ));
             }
             Ok(())
         }
@@ -245,6 +225,9 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
             st.selected,
         )
     };
+    let left_buf: i64 = ui.get("left_buf")?;
+    let left_win: i64 = ui.get("left_win")?;
+    let ns: i64 = ui.get("ns")?;
 
     if matches.is_empty() {
         let msg = if mode == FinderMode::Grep {
@@ -252,53 +235,46 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
         } else {
             "(no matches)"
         };
-        // safe: static ASCII message length fits well within i64.
-        let hls = lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
-        set_pane_lines(&ui, "left", vec![msg.to_string()], Some(hls))?;
+        let view = PaneView::from_lines(vec![StyledLine::styled(msg, "Comment")]);
+        apply_pane_view(lua, left_buf, None, ns, &view)?;
         nvim::state_mut::<FinderState>(lua)?.selected = 1;
         return render_preview(lua);
     }
 
     let mut lines = Vec::with_capacity(matches.len());
-    let hls = lua.create_table()?;
-    let mut hl_idx = 1;
-
     if mode == FinderMode::Grep {
-        for (idx, item) in matches.iter().enumerate() {
+        for item in &matches {
             let line_num = item.line.unwrap_or(1);
             let loc = format!("{}:{}", item.rel_path, line_num);
             let snippet = item.text.as_deref().unwrap_or("").trim();
-            lines.push(format!(" {loc}  {snippet}"));
-            hls.set(
-                hl_idx,
-                // safe: result index and `loc` byte length fit well within i64.
-                make_hl(lua, idx as i64, 1, (1 + loc.len()) as i64, "Comment")?,
-            )?;
-            hl_idx += 1;
+            lines.push(
+                StyledLine::plain(" ")
+                    .push_styled(loc, "Comment")
+                    .push_plain(format!("  {snippet}")),
+            );
         }
     } else {
-        for (idx, item) in matches.iter().enumerate() {
-            lines.push(format!(" {}", item.rel_path));
+        for item in &matches {
             if let Some(slash) = item.rel_path.rfind('/') {
                 if slash > 0 {
-                    hls.set(
-                        hl_idx,
-                        // safe: result index and path byte offset fit well within i64.
-                        make_hl(lua, idx as i64, 1, (slash + 2) as i64, "Comment")?,
-                    )?;
-                    hl_idx += 1;
+                    let (dir, name) = item.rel_path.split_at(slash + 1);
+                    lines.push(
+                        StyledLine::plain(" ")
+                            .push_styled(dir, "Comment")
+                            .push_plain(name),
+                    );
+                    continue;
                 }
             }
+            lines.push(StyledLine::plain(format!(" {}", item.rel_path)));
         }
     }
 
-    set_pane_lines(&ui, "left", lines, Some(hls))?;
     let clamped = selected.clamp(1, matches.len());
     nvim::state_mut::<FinderState>(lua)?.selected = clamped;
 
-    let left_win: i64 = ui.get("left_win")?;
-    // safe: `clamped` is in `1..=matches.len()`, which fits well within i64.
-    nvim::api(lua)?.win_set_cursor(lua, left_win, clamped as i64, 0)?;
+    let view = PaneView::from_lines(lines).with_cursor_row(clamped);
+    apply_pane_view(lua, left_buf, Some(left_win), ns, &view)?;
     render_preview(lua)
 }
 

@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use anyhow::Context;
 use mlua::prelude::*;
+use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_ui::renderer::{PaneView, apply_pane_view};
 
 use crate::TreePlugin;
 
@@ -143,22 +145,19 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
     let raw_nodes = crate::build_tree(&root, &expanded_dirs, show_hidden);
     let git_map = include_git.then(|| nvim_git::repo_status(&root));
 
-    let mut lines: Vec<String> = Vec::new();
-    let mut hls: Vec<(i64, i64, i64, &'static str)> = Vec::new();
+    let mut lines: Vec<StyledLine> = Vec::new();
     let mut entries: Vec<TreeNodeEntry> = Vec::new();
 
     let root_prefix = if root_expanded { "▾ " } else { "▸ " };
     let root_text = format!("{root_prefix}{root_label}");
-    if let Some(ref map) = git_map {
-        let root_key = root.replace('\\', "/");
-        if let Some(status) = map.get(&root_key) {
-            if let Some(hl) = git_hl_group(status.as_str()) {
-                // safe: Neovim buffer line byte lengths fit well within i64.
-                hls.push((0, 0, root_text.len() as i64, hl));
-            }
-        }
-    }
-    lines.push(root_text);
+    let root_hl = git_map
+        .as_ref()
+        .and_then(|map| map.get(&root.replace('\\', "/")))
+        .and_then(|status| git_hl_group(status.as_str()));
+    lines.push(match root_hl {
+        Some(hl) => StyledLine::styled(root_text, hl),
+        None => StyledLine::plain(root_text),
+    });
     entries.push(TreeNodeEntry {
         path: root.clone(),
         is_dir: true,
@@ -175,26 +174,21 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
             } else {
                 "  "
             };
-            let text = format!("{indent}{prefix}{}", node.name);
-            // safe: buffer line count fits well within i64.
-            let row = lines.len() as i64;
+            let hl = git_map
+                .as_ref()
+                .and_then(|map| map.get(&node.path.replace('\\', "/")))
+                .and_then(|status| git_hl_group(status.as_str()));
 
-            if let Some(ref map) = git_map {
-                let key = node.path.replace('\\', "/");
-                if let Some(status) = map.get(&key) {
-                    if let Some(hl) = git_hl_group(status.as_str()) {
-                        let col_start = if node.is_dir {
-                            indent.len()
-                        } else {
-                            indent.len() + prefix.len()
-                        };
-                        // safe: byte offsets within a rendered tree line fit well within i64.
-                        hls.push((row, col_start as i64, text.len() as i64, hl));
-                    }
+            let styled_line = match hl {
+                Some(group) if node.is_dir => {
+                    StyledLine::plain(indent).push_styled(format!("{prefix}{}", node.name), group)
                 }
-            }
-
-            lines.push(text);
+                Some(group) => {
+                    StyledLine::plain(format!("{indent}{prefix}")).push_styled(node.name, group)
+                }
+                None => StyledLine::plain(format!("{indent}{prefix}{}", node.name)),
+            };
+            lines.push(styled_line);
             entries.push(TreeNodeEntry {
                 path: node.path,
                 is_dir: node.is_dir,
@@ -204,20 +198,9 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
         }
     }
 
-    // safe: buffer line count fits well within i64.
-    let line_count = lines.len() as i64;
-    {
-        let api = nvim::api(lua)?;
-        api.set_buf_option(lua, buf, "modifiable", true)?;
-        api.buf_set_lines(buf, 0, -1, false, lines)?;
-        api.set_buf_option(lua, buf, "modifiable", false)?;
-        api.buf_clear_namespace(buf, ns, 0, -1)?;
-        for (line, col_start, col_end, group) in hls {
-            api.buf_set_extmark(lua, buf, ns, line, col_start, col_end, group)?;
-        }
-        let target_line = prev_line.min(line_count.max(1));
-        api.win_set_cursor(lua, win, target_line, 0)?;
-    }
+    let target_line = usize::try_from(prev_line).unwrap_or(1);
+    let view = PaneView::from_lines(lines).with_cursor_row(target_line);
+    apply_pane_view(lua, buf, Some(win), ns, &view)?;
 
     let mut st = nvim::state_mut::<TreeState>(lua)?;
     st.root = Some(root);

@@ -267,6 +267,7 @@ dependencies = [
  "nvim_core_types",
  "nvim_git",
  "nvim_sdk",
+ "nvim_ui",
 ]
 
 [[package]]
