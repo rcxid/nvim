@@ -10,6 +10,6 @@ pub mod toast;
 pub use confirm::{Confirm, ConfirmOpts};
 pub use input::{Input, InputOpts};
 pub use menu::{Menu, MenuOpts};
-pub use popup::{Popup, PopupOpts};
+pub use popup::{Popup, PopupOpts, viewport_rect};
 pub use preview::{Preview, PreviewOpts};
 pub use toast::{Toast, ToastLevel, ToastOpts, ToastPosition};

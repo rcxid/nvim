@@ -9,7 +9,7 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::nvim;
 
 use crate::{
-    components::popup::{Popup, PopupOpts},
+    components::popup::{Popup, PopupOpts, viewport_rect},
     layout::WinRect,
     renderer::PaneView,
 };
@@ -185,13 +185,8 @@ fn compute_rect(
 }
 
 fn relayout_position(lua: &Lua, position: ToastPosition) -> LuaResult<()> {
-    let (screen_w, screen_h) = {
-        let api = nvim::api(lua)?;
-        let w = api.get_global_int(lua, "columns")?;
-        let lines = api.get_global_int(lua, "lines")?;
-        let cmdheight = api.get_global_int(lua, "cmdheight")?;
-        (w, (lines - cmdheight - 1).max(6))
-    };
+    let vp = viewport_rect(lua)?;
+    let (screen_w, screen_h) = (vp.width, vp.height);
 
     let items: Vec<(Popup, i64, i64)> = {
         let st = nvim::state_ref::<ToastState>(lua)?;
@@ -231,13 +226,8 @@ pub struct Toast;
 impl Toast {
     /// Show a notification toast with explicit [`ToastOpts`].
     pub fn show(lua: &Lua, message: &str, opts: ToastOpts) -> LuaResult<()> {
-        let (screen_w, screen_h) = {
-            let api = nvim::api(lua)?;
-            let w = api.get_global_int(lua, "columns")?;
-            let lines = api.get_global_int(lua, "lines")?;
-            let cmdheight = api.get_global_int(lua, "cmdheight")?;
-            (w, (lines - cmdheight - 1).max(6))
-        };
+        let vp = viewport_rect(lua)?;
+        let (screen_w, screen_h) = (vp.width, vp.height);
 
         let max_w = opts.max_width.min((screen_w - 6).max(16));
         let content_limit = usize::try_from((max_w - 2).max(12)).unwrap_or(40);

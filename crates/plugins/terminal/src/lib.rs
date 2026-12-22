@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod core;
+pub mod picker;
 pub mod ui;
 
 pub use core::{TermInstance, TermManager, TermMode, resolve_shell, shell_label};

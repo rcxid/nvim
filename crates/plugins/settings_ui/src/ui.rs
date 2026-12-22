@@ -8,7 +8,7 @@ use nvim_core_types::{
 use nvim_sdk::nvim;
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
-    components::{MenuOpts, PreviewOpts},
+    components::{MenuOpts, PreviewOpts, viewport_rect},
     layout::{Size, WinRect},
     renderer::PaneView,
 };
@@ -39,12 +39,8 @@ impl Default for SettingsUiState {
 }
 
 fn compute_area(lua: &Lua) -> LuaResult<WinRect> {
-    let api = nvim::api(lua)?;
-    let ui_w = api.get_global_int(lua, "columns")?;
-    let lines = api.get_global_int(lua, "lines")?;
-    let cmdheight = api.get_global_int(lua, "cmdheight")?;
-    let ui_h = (lines - cmdheight - 1).max(10);
-    let area = WinRect::centered(ui_w, ui_h, 0.8, 0.7);
+    let vp = viewport_rect(lua)?;
+    let area = WinRect::centered(vp.width, vp.height.max(10), 0.8, 0.7);
     Ok(WinRect {
         row: area.row,
         col: area.col,

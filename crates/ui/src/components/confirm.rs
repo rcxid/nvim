@@ -7,7 +7,7 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::nvim;
 
 use crate::{
-    components::popup::{Popup, PopupOpts},
+    components::popup::{Popup, PopupOpts, viewport_rect},
     layout::WinRect,
     renderer::PaneView,
 };
@@ -75,11 +75,9 @@ fn compute_rect(
     cancel_label: &str,
     confirm_label: &str,
 ) -> LuaResult<WinRect> {
-    let api = nvim::api(lua)?;
-    let ui_w = api.get_global_int(lua, "columns")?;
-    let lines = api.get_global_int(lua, "lines")?;
-    let cmdheight = api.get_global_int(lua, "cmdheight")?;
-    let ui_h = (lines - cmdheight - 1).max(6);
+    let vp = viewport_rect(lua)?;
+    let ui_w = vp.width;
+    let ui_h = vp.height;
 
     let msg_len = message.chars().count();
     let buttons_len = cancel_label.chars().count() + confirm_label.chars().count() + 14;

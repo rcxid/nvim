@@ -1,10 +1,9 @@
 //! Multi-instance terminal UI supporting floating and bottom-split modes.
 
 use mlua::prelude::*;
-use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::{
-    components::{Confirm, ConfirmOpts, Menu, MenuOpts, Toast},
+    components::{Confirm, ConfirmOpts, Popup, PopupOpts, Toast, viewport_rect},
     layout::WinRect,
 };
 
@@ -12,11 +11,18 @@ use crate::{
     TerminalPlugin,
     config::keys,
     core::{TermInstance, TermManager, TermMode, resolve_shell, shell_label},
+    picker,
 };
+
+pub(crate) struct TermSnapshot {
+    pub instances: Vec<TermInstance>,
+    pub active_id: Option<u64>,
+}
 
 struct TermState {
     manager: TermManager,
     win: Option<i64>,
+    popup: Option<Popup>,
     mode: TermMode,
     augroup: Option<i64>,
     setup_done: bool,
@@ -27,6 +33,7 @@ impl Default for TermState {
         Self {
             manager: TermManager::default(),
             win: None,
+            popup: None,
             mode: TermMode::Float,
             augroup: None,
             setup_done: false,
@@ -34,23 +41,7 @@ impl Default for TermState {
     }
 }
 
-struct PickerState {
-    menu: Option<Menu>,
-    ids: Vec<u64>,
-    augroup: Option<i64>,
-}
-
-impl Default for PickerState {
-    fn default() -> Self {
-        Self {
-            menu: None,
-            ids: Vec::new(),
-            augroup: None,
-        }
-    }
-}
-
-fn default_mode(lua: &Lua) -> TermMode {
+pub(crate) fn default_mode(lua: &Lua) -> TermMode {
     TermMode::parse(&TerminalPlugin::settings(lua).get(keys::MODE))
 }
 
@@ -62,12 +53,14 @@ fn float_rect(lua: &Lua) -> LuaResult<WinRect> {
     let wr = wr_pct as f64 / 100.0;
     let hr = hr_pct as f64 / 100.0;
 
-    let api = nvim::api(lua)?;
-    let ui_w = api.get_global_int(lua, "columns")?;
-    let lines = api.get_global_int(lua, "lines")?;
-    let cmdheight = api.get_global_int(lua, "cmdheight")?;
-    let ui_h = (lines - cmdheight - 1).max(6);
-    Ok(WinRect::centered(ui_w, ui_h, wr, hr))
+    let vp = viewport_rect(lua)?;
+    let rect = WinRect::centered(vp.width, vp.height, wr, hr);
+    Ok(WinRect {
+        row: rect.row.max(0),
+        col: rect.col.max(0),
+        width: rect.width.max(10),
+        height: rect.height.max(4),
+    })
 }
 
 fn bottom_height(lua: &Lua) -> i64 {
@@ -90,7 +83,7 @@ fn float_title(lua: &Lua, instance: &TermInstance) -> String {
             (pos, st.manager.instances().len().max(1))
         })
         .unwrap_or((1, 1));
-    format!(" Terminal: {} ({label}) [{idx}/{total}] ", instance.name)
+    format!("Terminal: {} ({label}) [{idx}/{total}]", instance.name)
 }
 
 fn current_win_valid(lua: &Lua) -> LuaResult<Option<i64>> {
@@ -101,16 +94,23 @@ fn current_win_valid(lua: &Lua) -> LuaResult<Option<i64>> {
     if nvim::api(lua)?.win_is_valid(w).unwrap_or(false) {
         Ok(Some(w))
     } else {
-        nvim::state_mut::<TermState>(lua)?.win = None;
+        let mut st = nvim::state_mut::<TermState>(lua)?;
+        st.win = None;
+        st.popup = None;
         Ok(None)
     }
 }
 
 fn hide_inner(lua: &Lua) -> LuaResult<()> {
-    let win = nvim::state_mut::<TermState>(lua)?.win.take();
+    let (win, popup) = {
+        let mut st = nvim::state_mut::<TermState>(lua)?;
+        (st.win.take(), st.popup.take())
+    };
     let api = nvim::api(lua)?;
     let _ = api.cmd("stopinsert");
-    if let Some(w) = win {
+    if let Some(p) = popup {
+        p.close(lua)?;
+    } else if let Some(w) = win {
         if api.win_is_valid(w).unwrap_or(false) {
             let _ = api.win_close(w, true);
         }
@@ -138,50 +138,39 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
     if let Some(existing) = current_win_valid(lua)? {
         let cur_mode = nvim::state_ref::<TermState>(lua)?.mode;
         if cur_mode == mode {
-            let api = nvim::api(lua)?;
-            api.win_set_buf(existing, instance.buf)?;
             if mode == TermMode::Float {
-                let rect = float_rect(lua)?;
-                let cfg = lua.create_table_with_capacity(0, 8)?;
-                cfg.set("relative", "editor")?;
-                cfg.set("row", rect.row)?;
-                cfg.set("col", rect.col)?;
-                cfg.set("width", rect.width)?;
-                cfg.set("height", rect.height)?;
-                cfg.set("title", float_title(lua, instance))?;
-                cfg.set("title_pos", "left")?;
-                let _ = api.win_set_config(existing, &cfg);
+                let maybe_popup = nvim::state_ref::<TermState>(lua)?.popup.clone();
+                if let Some(mut popup) = maybe_popup {
+                    popup.set_buf(lua, instance.buf)?;
+                    let rect = float_rect(lua)?;
+                    let title = float_title(lua, instance);
+                    popup.set_rect_with_title(lua, rect, Some(title))?;
+                    popup.focus(lua)?;
+                    nvim::state_mut::<TermState>(lua)?.popup = Some(popup);
+                    enter_terminal_insert(lua)?;
+                    return Ok(existing);
+                }
+            } else {
+                let api = nvim::api(lua)?;
+                api.win_set_buf(existing, instance.buf)?;
+                api.set_current_win(existing)?;
+                enter_terminal_insert(lua)?;
+                return Ok(existing);
             }
-            api.set_current_win(existing)?;
-            enter_terminal_insert(lua)?;
-            return Ok(existing);
         }
         hide_inner(lua)?;
     }
 
-    let win = match mode {
+    let (win, popup) = match mode {
         TermMode::Float => {
             let rect = float_rect(lua)?;
-            let cfg = lua.create_table_with_capacity(0, 9)?;
-            cfg.set("relative", "editor")?;
-            cfg.set("row", rect.row.max(0))?;
-            cfg.set("col", rect.col.max(0))?;
-            cfg.set("width", rect.width.max(10))?;
-            cfg.set("height", rect.height.max(4))?;
-            cfg.set("style", "minimal")?;
-            cfg.set("border", "rounded")?;
-            cfg.set("title", float_title(lua, instance))?;
-            cfg.set("title_pos", "left")?;
-            let api = nvim::api(lua)?;
-            let w = api.open_win(instance.buf, true, &cfg)?;
-            api.set_win_option(
-                lua,
-                w,
-                "winhighlight",
-                "NormalFloat:Normal,FloatBorder:Normal,FloatTitle:Title",
-            )?;
-            configure_term_win(lua, w)?;
-            w
+            let mut opts = PopupOpts::default()
+                .with_title(float_title(lua, instance))
+                .focus(true)
+                .cursorline(false);
+            opts.namespace = "nvim_core_terminal";
+            let popup = Popup::attach_buf(lua, instance.buf, rect, opts)?;
+            (popup.win, Some(popup))
         }
         TermMode::Bottom => {
             let api = nvim::api(lua)?;
@@ -196,12 +185,13 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
             let h = bottom_height(lua);
             let _ = api.cmd(&format!("resize {h}"));
             configure_term_win(lua, w)?;
-            w
+            (w, None)
         }
     };
 
     let mut st = nvim::state_mut::<TermState>(lua)?;
     st.win = Some(win);
+    st.popup = popup;
     st.mode = mode;
     drop(st);
 
@@ -209,7 +199,7 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
     Ok(win)
 }
 
-fn spawn_instance(lua: &Lua, mode: TermMode) -> LuaResult<TermInstance> {
+pub(crate) fn spawn_instance(lua: &Lua, mode: TermMode) -> LuaResult<TermInstance> {
     let configured = TerminalPlugin::settings(lua).get(keys::SHELL);
     let api = nvim::api(lua)?;
     let nvim_shell = api.get_global_str(lua, "shell").unwrap_or_default();
@@ -343,7 +333,23 @@ fn kill_instance_now(lua: &Lua, id: u64) -> LuaResult<()> {
     Toast::info(lua, &format!("Closed {}", inst.name))
 }
 
-fn confirm_close_instance(lua: &Lua, id: u64) -> LuaResult<()> {
+pub(crate) fn instances_snapshot(lua: &Lua) -> LuaResult<TermSnapshot> {
+    let st = nvim::state_ref::<TermState>(lua)?;
+    Ok(TermSnapshot {
+        instances: st.manager.instances().to_vec(),
+        active_id: st.manager.active().map(|t| t.id),
+    })
+}
+
+pub(crate) fn activate_instance(lua: &Lua, id: u64) -> LuaResult<()> {
+    if let Some(inst) = nvim::state_mut::<TermState>(lua)?.manager.set_active(id) {
+        let mode = nvim::state_ref::<TermState>(lua)?.mode;
+        open_win_for_instance(lua, &inst, mode)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn confirm_close_instance(lua: &Lua, id: u64) -> LuaResult<()> {
     let maybe_inst = nvim::state_ref::<TermState>(lua)?
         .manager
         .instances()
@@ -390,151 +396,7 @@ fn close_all_inner(lua: &Lua) -> LuaResult<()> {
     Ok(())
 }
 
-fn close_picker(lua: &Lua) -> LuaResult<()> {
-    let (menu, augroup) = {
-        let mut st = nvim::state_mut::<PickerState>(lua)?;
-        st.ids.clear();
-        (st.menu.take(), st.augroup.take())
-    };
-    if let Some(group) = augroup {
-        if let Ok(api) = nvim::api(lua) {
-            let _ = api.del_augroup_by_id(group);
-        }
-    }
-    if let Some(m) = menu {
-        m.close(lua)?;
-    }
-    Ok(())
-}
-
-fn open_list_inner(lua: &Lua) -> LuaResult<()> {
-    setup_inner(lua)?;
-    let _ = close_picker(lua);
-
-    let (instances, active_id) = {
-        let st = nvim::state_ref::<TermState>(lua)?;
-        (
-            st.manager.instances().to_vec(),
-            st.manager.active().map(|t| t.id),
-        )
-    };
-    if instances.is_empty() {
-        return Toast::info(lua, "No active terminal instances");
-    }
-
-    let api = nvim::api(lua)?;
-    let ui_w = api.get_global_int(lua, "columns")?;
-    let lines = api.get_global_int(lua, "lines")?;
-    let cmdheight = api.get_global_int(lua, "cmdheight")?;
-    let ui_h = (lines - cmdheight - 1).max(6);
-    let width = 56.min((ui_w - 4).max(30));
-    let height = 10.min((ui_h - 4).max(4));
-    let rect = WinRect {
-        row: ((ui_h - height) / 2).max(0),
-        col: ((ui_w - width) / 2).max(0),
-        width,
-        height,
-    };
-
-    let menu = Menu::open(
-        lua,
-        rect,
-        MenuOpts::default().with_title("Terminals").focus(true),
-    )?;
-    let augroup = api.create_augroup(lua, "NvimCoreTerminalPicker", true)?;
-    drop(api);
-
-    let mut styled_lines = Vec::with_capacity(instances.len());
-    let mut ids = Vec::with_capacity(instances.len());
-    let mut initial_row = 1;
-    for (idx, inst) in instances.iter().enumerate() {
-        let is_active = Some(inst.id) == active_id;
-        if is_active {
-            initial_row = idx + 1;
-        }
-        let marker = if is_active { "▸ " } else { "  " };
-        let line = StyledLine::plain(marker)
-            .push_styled(
-                inst.name.clone(),
-                if is_active { "Title" } else { "Normal" },
-            )
-            .push_styled(
-                format!("  ({})  {}", shell_label(&inst.shell), inst.cwd),
-                "Comment",
-            );
-        styled_lines.push(line);
-        ids.push(inst.id);
-    }
-
-    menu.set_items(lua, styled_lines, Some(initial_row))?;
-
-    let menu_select = menu.clone();
-    menu.bind_keymap(
-        lua,
-        "n",
-        "<CR>",
-        lua.create_function(move |lua, ()| {
-            let row = menu_select.selected_row(lua)?;
-            let id = nvim::state_ref::<PickerState>(lua)?
-                .ids
-                .get(row.saturating_sub(1))
-                .copied();
-            close_picker(lua)?;
-            if let Some(id) = id {
-                if let Some(inst) = nvim::state_mut::<TermState>(lua)?.manager.set_active(id) {
-                    let mode = nvim::state_ref::<TermState>(lua)?.mode;
-                    open_win_for_instance(lua, &inst, mode)?;
-                }
-            }
-            Ok(())
-        })?,
-    )?;
-    menu.bind_keymap(
-        lua,
-        "n",
-        "n",
-        lua.create_function(|lua, ()| {
-            close_picker(lua)?;
-            let mode = default_mode(lua);
-            let _ = spawn_instance(lua, mode)?;
-            Ok(())
-        })?,
-    )?;
-    let menu_del = menu.clone();
-    menu.bind_keymap(
-        lua,
-        "n",
-        "d",
-        lua.create_function(move |lua, ()| {
-            let row = menu_del.selected_row(lua)?;
-            let id = nvim::state_ref::<PickerState>(lua)?
-                .ids
-                .get(row.saturating_sub(1))
-                .copied();
-            close_picker(lua)?;
-            if let Some(id) = id {
-                confirm_close_instance(lua, id)?;
-            }
-            Ok(())
-        })?,
-    )?;
-    for lhs in ["q", "<Esc>"] {
-        menu.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(|lua, ()| close_picker(lua))?,
-        )?;
-    }
-
-    let mut st = nvim::state_mut::<PickerState>(lua)?;
-    st.menu = Some(menu);
-    st.ids = ids;
-    st.augroup = Some(augroup);
-    Ok(())
-}
-
-fn setup_inner(lua: &Lua) -> LuaResult<()> {
+pub(crate) fn setup_inner(lua: &Lua) -> LuaResult<()> {
     {
         let mut st = nvim::state_mut::<TermState>(lua)?;
         if st.setup_done {
@@ -561,30 +423,23 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     resize_opts.set(
         "callback",
         lua.create_function(|lua, ()| {
-            let (win, mode, active) = {
+            let (popup, mode, active) = {
                 let st = nvim::state_ref::<TermState>(lua)?;
-                (st.win, st.mode, st.manager.active().cloned())
+                (st.popup.clone(), st.mode, st.manager.active().cloned())
             };
             if mode != TermMode::Float {
                 return Ok(());
             }
-            let (Some(w), Some(inst)) = (win, active) else {
+            let (Some(mut popup), Some(inst)) = (popup, active) else {
                 return Ok(());
             };
-            let api = nvim::api(lua)?;
-            if !api.win_is_valid(w).unwrap_or(false) {
+            if !popup.is_valid(lua).unwrap_or(false) {
                 return Ok(());
             }
             let rect = float_rect(lua)?;
-            let cfg = lua.create_table_with_capacity(0, 8)?;
-            cfg.set("relative", "editor")?;
-            cfg.set("row", rect.row)?;
-            cfg.set("col", rect.col)?;
-            cfg.set("width", rect.width)?;
-            cfg.set("height", rect.height)?;
-            cfg.set("title", float_title(lua, &inst))?;
-            cfg.set("title_pos", "left")?;
-            let _ = api.win_set_config(w, &cfg);
+            let title = float_title(lua, &inst);
+            popup.set_rect_with_title(lua, rect, Some(title))?;
+            nvim::state_mut::<TermState>(lua)?.popup = Some(popup);
             Ok(())
         })?,
     )?;
@@ -630,7 +485,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         "prev",
         lua.create_function(|lua, ()| cycle_instance(lua, -1))?,
     )?;
-    tbl.set("list", lua.create_function(|lua, ()| open_list_inner(lua))?)?;
+    tbl.set("list", lua.create_function(|lua, ()| picker::open(lua))?)?;
     tbl.set("hide", lua.create_function(|lua, ()| hide_inner(lua))?)?;
     tbl.set(
         "close",

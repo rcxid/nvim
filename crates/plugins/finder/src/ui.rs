@@ -7,7 +7,7 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
-    components::{InputOpts, MenuOpts, PreviewOpts},
+    components::{InputOpts, MenuOpts, PreviewOpts, viewport_rect},
     layout::{Size, WinRect},
     renderer::PaneView,
 };
@@ -69,12 +69,8 @@ fn effective_preview_lines(lua: &Lua) -> usize {
 }
 
 fn compute_area(lua: &Lua) -> LuaResult<WinRect> {
-    let api = nvim::api(lua)?;
-    let ui_w = api.get_global_int(lua, "columns")?;
-    let lines = api.get_global_int(lua, "lines")?;
-    let cmdheight = api.get_global_int(lua, "cmdheight")?;
-    let ui_h = (lines - cmdheight - 1).max(10);
-    let area = WinRect::centered(ui_w, ui_h, 0.8, 0.72);
+    let vp = viewport_rect(lua)?;
+    let area = WinRect::centered(vp.width, vp.height.max(10), 0.8, 0.72);
     Ok(WinRect {
         row: area.row,
         col: area.col,

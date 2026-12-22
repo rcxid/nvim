@@ -7,7 +7,7 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
-    components::{Confirm, ConfirmOpts, InputOpts, MenuOpts, PreviewOpts, Toast},
+    components::{Confirm, ConfirmOpts, InputOpts, MenuOpts, PreviewOpts, Toast, viewport_rect},
     layout::{Size, WinRect},
     renderer::PaneView,
 };
@@ -75,12 +75,8 @@ impl Default for ScratchState {
 }
 
 fn compute_area(lua: &Lua) -> LuaResult<WinRect> {
-    let api = nvim::api(lua)?;
-    let ui_w = api.get_global_int(lua, "columns")?;
-    let lines = api.get_global_int(lua, "lines")?;
-    let cmdheight = api.get_global_int(lua, "cmdheight")?;
-    let ui_h = (lines - cmdheight - 1).max(10);
-    let area = WinRect::centered(ui_w, ui_h, 0.8, 0.7);
+    let vp = viewport_rect(lua)?;
+    let area = WinRect::centered(vp.width, vp.height.max(10), 0.8, 0.7);
     Ok(WinRect {
         row: area.row,
         col: area.col,
@@ -317,11 +313,9 @@ fn create_with_ext_inner(
 }
 
 fn compute_new_area(lua: &Lua) -> LuaResult<WinRect> {
-    let api = nvim::api(lua)?;
-    let ui_w = api.get_global_int(lua, "columns")?;
-    let lines = api.get_global_int(lua, "lines")?;
-    let cmdheight = api.get_global_int(lua, "cmdheight")?;
-    let ui_h = (lines - cmdheight - 1).max(10);
+    let vp = viewport_rect(lua)?;
+    let ui_w = vp.width;
+    let ui_h = vp.height.max(10);
     let width = 56.min((ui_w - 4).max(30));
     let height = 16.min((ui_h - 4).max(10));
     Ok(WinRect {

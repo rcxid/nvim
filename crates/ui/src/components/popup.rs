@@ -77,6 +77,21 @@ pub struct Popup {
     border: &'static str,
 }
 
+/// Read the usable editor viewport (`columns`, `lines - cmdheight - 1`) as a [`WinRect`].
+pub fn viewport_rect(lua: &Lua) -> LuaResult<WinRect> {
+    let api = nvim::api(lua)?;
+    let width = api.get_global_int(lua, "columns")?.max(1);
+    let lines = api.get_global_int(lua, "lines")?;
+    let cmdheight = api.get_global_int(lua, "cmdheight")?;
+    let height = (lines - cmdheight - 1).max(6);
+    Ok(WinRect {
+        row: 0,
+        col: 0,
+        width,
+        height,
+    })
+}
+
 fn rect_config(lua: &Lua, rect: WinRect, title: Option<&str>, border: &str) -> LuaResult<LuaTable> {
     let cfg = lua.create_table_with_capacity(0, 9)?;
     cfg.set("relative", "editor")?;
@@ -94,16 +109,10 @@ fn rect_config(lua: &Lua, rect: WinRect, title: Option<&str>, border: &str) -> L
 }
 
 impl Popup {
-    /// Create a scratch buffer and open a floating window at `rect`.
-    pub fn open(lua: &Lua, rect: WinRect, opts: PopupOpts) -> LuaResult<Self> {
+    /// Open a floating window attached to an existing buffer at `rect`.
+    pub fn attach_buf(lua: &Lua, buf: i64, rect: WinRect, opts: PopupOpts) -> LuaResult<Self> {
         let cfg = rect_config(lua, rect, opts.title.as_deref(), opts.border)?;
         let api = nvim::api(lua)?;
-        let buf = api.create_buf(false, true)?;
-        api.set_buf_option(lua, buf, "buftype", opts.buftype)?;
-        api.set_buf_option(lua, buf, "bufhidden", "wipe")?;
-        api.set_buf_option(lua, buf, "swapfile", false)?;
-        api.set_buf_option(lua, buf, "modifiable", opts.modifiable)?;
-
         let win = api.open_win(buf, opts.focus, &cfg)?;
         api.set_win_option(lua, win, "cursorline", opts.cursorline)?;
         api.set_win_option(lua, win, "wrap", opts.wrap)?;
@@ -122,9 +131,32 @@ impl Popup {
         })
     }
 
+    /// Create a scratch buffer and open a floating window at `rect`.
+    pub fn open(lua: &Lua, rect: WinRect, opts: PopupOpts) -> LuaResult<Self> {
+        let api = nvim::api(lua)?;
+        let buf = api.create_buf(false, true)?;
+        api.set_buf_option(lua, buf, "buftype", opts.buftype)?;
+        api.set_buf_option(lua, buf, "bufhidden", "wipe")?;
+        api.set_buf_option(lua, buf, "swapfile", false)?;
+        api.set_buf_option(lua, buf, "modifiable", opts.modifiable)?;
+        drop(api);
+        Self::attach_buf(lua, buf, rect, opts)
+    }
+
     /// Return `true` if the backing Neovim window is still open and valid.
     pub fn is_valid(&self, lua: &Lua) -> LuaResult<bool> {
         nvim::api(lua)?.win_is_valid(self.win)
+    }
+
+    /// Switch the buffer displayed in this floating window if it is still valid.
+    pub fn set_buf(&mut self, lua: &Lua, buf: i64) -> LuaResult<()> {
+        let api = nvim::api(lua)?;
+        if !api.win_is_valid(self.win)? {
+            return Ok(());
+        }
+        api.win_set_buf(self.win, buf)?;
+        self.buf = buf;
+        Ok(())
     }
 
     /// Reposition and resize this floating window to `rect`.
@@ -133,6 +165,22 @@ impl Popup {
         if !api.win_is_valid(self.win)? {
             return Ok(());
         }
+        let cfg = rect_config(lua, rect, self.title.as_deref(), self.border)?;
+        api.win_set_config(self.win, &cfg)
+    }
+
+    /// Reposition, resize, and update the title of this floating window.
+    pub fn set_rect_with_title(
+        &mut self,
+        lua: &Lua,
+        rect: WinRect,
+        title: Option<String>,
+    ) -> LuaResult<()> {
+        let api = nvim::api(lua)?;
+        if !api.win_is_valid(self.win)? {
+            return Ok(());
+        }
+        self.title = title;
         let cfg = rect_config(lua, rect, self.title.as_deref(), self.border)?;
         api.win_set_config(self.win, &cfg)
     }
