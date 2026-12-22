@@ -116,11 +116,8 @@ function M.render()
   local ft = vim.bo[buf].filetype
 
   if ft == "nvim_core_tree" then
-    local is_focused = win == vim.api.nvim_get_current_win()
-    if is_focused then
-      return "%#StatusLine# [Tree] %="
-    end
-    return "%#Normal#%="
+    local hl = win == vim.api.nvim_get_current_win() and "%#StatusLine#" or "%#StatusLineNC#"
+    return hl .. " [Tree] %="
   end
 
   local left = { " " .. mode_label() }
