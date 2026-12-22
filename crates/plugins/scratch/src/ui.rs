@@ -627,12 +627,56 @@ fn find_open_bufs(lua: &Lua, target: &str) -> LuaResult<OpenBufs> {
     Ok(OpenBufs { bufs, has_modified })
 }
 
+fn find_replacement_buf(lua: &Lua, excluding: &[i64]) -> LuaResult<i64> {
+    let api = nvim::api(lua)?;
+    for buf in api.list_bufs()? {
+        if excluding.contains(&buf) || !api.buf_is_valid(buf).unwrap_or(false) {
+            continue;
+        }
+        let listed = api
+            .get_buf_option_bool(lua, buf, "buflisted")
+            .unwrap_or(false);
+        let buftype = api
+            .get_buf_option_str(lua, buf, "buftype")
+            .unwrap_or_default();
+        if listed && buftype.is_empty() {
+            return Ok(buf);
+        }
+    }
+    api.create_buf(true, false)
+}
+
 fn wipe_file_buffers(lua: &Lua, target: &str) -> LuaResult<()> {
     let open = find_open_bufs(lua, target)?;
     if open.bufs.is_empty() {
         return Ok(());
     }
+
     let api = nvim::api(lua)?;
+    let mut replacement: Option<i64> = None;
+    for win in api.list_wins()? {
+        if !api.win_is_valid(win).unwrap_or(false) {
+            continue;
+        }
+        let cfg = api.win_get_config(win)?;
+        let relative: String = cfg.get::<Option<String>>("relative")?.unwrap_or_default();
+        if !relative.is_empty() {
+            continue;
+        }
+        let cur_buf = api.win_get_buf(win)?;
+        if open.bufs.contains(&cur_buf) {
+            let next_buf = match replacement {
+                Some(b) => b,
+                None => {
+                    let b = find_replacement_buf(lua, &open.bufs)?;
+                    replacement = Some(b);
+                    b
+                }
+            };
+            api.win_set_buf(win, next_buf)?;
+        }
+    }
+
     for buf in open.bufs {
         let _ = api.cmd(&format!("silent! bwipeout! {buf}"));
     }
