@@ -199,20 +199,30 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
     Ok(win)
 }
 
-pub(crate) fn spawn_instance(lua: &Lua, mode: TermMode) -> LuaResult<TermInstance> {
-    let configured = TerminalPlugin::settings(lua).get(keys::SHELL);
+fn fn_line(lua: &Lua, expr: &str) -> LuaResult<i64> {
+    let vim: LuaTable = lua.globals().get("vim")?;
+    let fn_tbl: LuaTable = vim.get("fn")?;
+    let line_fn: LuaFunction = fn_tbl.get("line")?;
+    line_fn.call::<i64>(expr)
+}
+
+fn feed_noremap(lua: &Lua, keys: &str) -> LuaResult<()> {
+    let vim: LuaTable = lua.globals().get("vim")?;
+    let api_tbl: LuaTable = vim.get("api")?;
+    let replace: LuaFunction = api_tbl.get("nvim_replace_termcodes")?;
+    let feedkeys: LuaFunction = api_tbl.get("nvim_feedkeys")?;
+    let termcodes: LuaString = replace.call((keys, true, false, true))?;
+    feedkeys.call::<()>((termcodes, "n", false))
+}
+
+fn bind_term_keymaps(lua: &Lua, buf: i64) -> LuaResult<()> {
     let api = nvim::api(lua)?;
-    let nvim_shell = api.get_global_str(lua, "shell").unwrap_or_default();
-    let cwd = api.getcwd()?;
-    let shell = resolve_shell(&configured, &nvim_shell, cfg!(windows));
-    let buf = api.create_buf(false, true)?;
-    api.set_buf_option(lua, buf, "bufhidden", "hide")?;
-    api.set_buf_option(lua, buf, "swapfile", false)?;
+    let map_opts = lua.create_table_with_capacity(0, 3)?;
+    map_opts.set("buffer", buf)?;
+    map_opts.set("nowait", true)?;
+    map_opts.set("silent", true)?;
 
     // Leave terminal mode back to normal mode cleanly with <Esc><Esc>.
-    let map_opts = lua.create_table_with_capacity(0, 2)?;
-    map_opts.set("buffer", buf)?;
-    map_opts.set("silent", true)?;
     api.keymap_set(
         "t",
         "<Esc><Esc>",
@@ -222,7 +232,70 @@ pub(crate) fn spawn_instance(lua: &Lua, mode: TermMode) -> LuaResult<TermInstanc
         })?,
         &map_opts,
     )?;
+
+    // In terminal mode, only allow scrolling up when scrollback history exists (topline > 1).
+    api.keymap_set(
+        "t",
+        "<ScrollWheelUp>",
+        lua.create_function(|lua, ()| {
+            if fn_line(lua, "w0")? > 1 {
+                feed_noremap(lua, "<C-\\><C-n>3<C-y>")?;
+            }
+            Ok(())
+        })?,
+        &map_opts,
+    )?;
+    // Already at the bottom in terminal mode; ignore downward wheel events.
+    api.keymap_set(
+        "t",
+        "<ScrollWheelDown>",
+        lua.create_function(|_, ()| Ok(()))?,
+        &map_opts,
+    )?;
+
+    // In normal mode, guard wheel scrolling so the cursor never jumps when there is no scrollback,
+    // and return to terminal mode automatically once scrolled back to the bottom.
+    api.keymap_set(
+        "n",
+        "<ScrollWheelUp>",
+        lua.create_function(|lua, ()| {
+            if fn_line(lua, "w0")? > 1 {
+                feed_noremap(lua, "3<C-y>")?;
+            }
+            Ok(())
+        })?,
+        &map_opts,
+    )?;
+    api.keymap_set(
+        "n",
+        "<ScrollWheelDown>",
+        lua.create_function(|lua, ()| {
+            if fn_line(lua, "w$")? < fn_line(lua, "$")? {
+                let api = nvim::api(lua)?;
+                let _ = api.cmd("execute \"normal! 3\\<C-e>\"");
+                if fn_line(lua, "w$")? >= fn_line(lua, "$")? {
+                    let _ = api.cmd("startinsert");
+                }
+            }
+            Ok(())
+        })?,
+        &map_opts,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn spawn_instance(lua: &Lua, mode: TermMode) -> LuaResult<TermInstance> {
+    let configured = TerminalPlugin::settings(lua).get(keys::SHELL);
+    let api = nvim::api(lua)?;
+    let nvim_shell = api.get_global_str(lua, "shell").unwrap_or_default();
+    let cwd = api.getcwd()?;
+    let shell = resolve_shell(&configured, &nvim_shell, cfg!(windows));
+    let buf = api.create_buf(false, true)?;
+    api.set_buf_option(lua, buf, "bufhidden", "hide")?;
+    api.set_buf_option(lua, buf, "swapfile", false)?;
     drop(api);
+
+    bind_term_keymaps(lua, buf)?;
 
     let instance = nvim::state_mut::<TermState>(lua)?
         .manager
