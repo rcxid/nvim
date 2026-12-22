@@ -13,6 +13,7 @@ const MODULES: &[ModuleEntry] = &[
     ModuleEntry::of::<nvim_session::SessionPlugin>(),
     ModuleEntry::of::<nvim_sdk::settings::SettingsPlugin>(),
     ModuleEntry::of::<nvim_settings_ui::SettingsUiPlugin>(),
+    ModuleEntry::of::<nvim_terminal::TerminalPlugin>(),
     ModuleEntry::of::<nvim_tree::TreePlugin>(),
 ];
 
