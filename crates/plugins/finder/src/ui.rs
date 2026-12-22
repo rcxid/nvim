@@ -56,12 +56,6 @@ impl Default for FinderState {
     }
 }
 
-fn ensure_state(lua: &Lua) {
-    if lua.app_data_ref::<FinderState>().is_none() {
-        lua.set_app_data(FinderState::default());
-    }
-}
-
 fn effective_max_results(lua: &Lua) -> usize {
     let n = FinderPlugin::settings(lua).get(crate::keys::MAX_RESULTS);
     // safe: clamped to 10..=500 before casting to usize.
@@ -305,7 +299,6 @@ fn move_inner(lua: &Lua, delta: isize) -> LuaResult<()> {
 }
 
 fn close_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     let view = {
         let mut st = nvim::state_mut::<FinderState>(lua)?;
         if st.closing {

@@ -32,12 +32,6 @@ impl Default for SettingsUiState {
     }
 }
 
-fn ensure_state(lua: &Lua) {
-    if lua.app_data_ref::<SettingsUiState>().is_none() {
-        lua.set_app_data(SettingsUiState::default());
-    }
-}
-
 fn setting_get(lua: &Lua, plugin_id: &str, key: &str) -> LuaResult<SettingValue> {
     Ok(nvim_sdk::settings::get_value(lua, plugin_id, key)
         .unwrap_or_else(|| SettingValue::String(String::new())))
@@ -474,7 +468,6 @@ fn reset_current_inner(lua: &Lua) -> LuaResult<()> {
 }
 
 fn close_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     let ui_opt = {
         let mut st = nvim::state_mut::<SettingsUiState>(lua)?;
         st.entries.clear();

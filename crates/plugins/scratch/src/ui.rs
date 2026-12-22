@@ -29,12 +29,6 @@ impl Default for ScratchState {
     }
 }
 
-fn ensure_state(lua: &Lua) {
-    if lua.app_data_ref::<ScratchState>().is_none() {
-        lua.set_app_data(ScratchState::default());
-    }
-}
-
 fn scratch_dir(lua: &Lua) -> LuaResult<String> {
     let data = nvim::api(lua)?.stdpath("data")?;
     Ok(Path::new(&data)
@@ -236,7 +230,6 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
 }
 
 fn close_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     let ui_opt = {
         let mut st = nvim::state_mut::<ScratchState>(lua)?;
         st.files.clear();

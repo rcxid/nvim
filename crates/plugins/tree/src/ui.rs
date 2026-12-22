@@ -47,12 +47,6 @@ impl Default for TreeState {
     }
 }
 
-fn ensure_state(lua: &Lua) {
-    if lua.app_data_ref::<TreeState>().is_none() {
-        lua.set_app_data(TreeState::default());
-    }
-}
-
 fn effective_show_hidden(lua: &Lua, override_val: Option<bool>) -> bool {
     if let Some(v) = override_val {
         return v;
@@ -75,7 +69,6 @@ fn git_hl_group(status: &str) -> Option<&'static str> {
 }
 
 fn is_open_inner(lua: &Lua) -> LuaResult<bool> {
-    ensure_state(lua);
     let (win, buf) = {
         let st = nvim::state_ref::<TreeState>(lua)?;
         (st.win, st.buf)
@@ -88,7 +81,6 @@ fn is_open_inner(lua: &Lua) -> LuaResult<bool> {
 }
 
 fn root_name_inner(lua: &Lua) -> LuaResult<String> {
-    ensure_state(lua);
     let stored_root = {
         let st = nvim::state_ref::<TreeState>(lua)?;
         st.root.clone()
@@ -311,7 +303,6 @@ fn collapse_or_parent_inner(lua: &Lua) -> LuaResult<()> {
 }
 
 fn toggle_hidden_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     let current_override = nvim::state_ref::<TreeState>(lua)?.show_hidden_override;
     let next = !effective_show_hidden(lua, current_override);
     nvim::state_mut::<TreeState>(lua)?.show_hidden_override = Some(next);
@@ -319,7 +310,6 @@ fn toggle_hidden_inner(lua: &Lua) -> LuaResult<()> {
 }
 
 fn close_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     let win_opt = {
         let mut st = nvim::state_mut::<TreeState>(lua)?;
         let w = st.win.take();
@@ -338,7 +328,6 @@ fn close_inner(lua: &Lua) -> LuaResult<()> {
 }
 
 fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
-    ensure_state(lua);
     if let Some(ref root) = root_arg {
         if !root.is_empty() {
             let mut st = nvim::state_mut::<TreeState>(lua)?;
@@ -487,7 +476,6 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
 }
 
 fn setup_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     {
         let mut st = nvim::state_mut::<TreeState>(lua)?;
         if st.setup_done {
@@ -504,7 +492,6 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     stdin_opts.set(
         "callback",
         lua.create_function(|lua, ()| {
-            ensure_state(lua);
             nvim::state_mut::<TreeState>(lua)?.started_with_stdin = true;
             Ok(())
         })?,

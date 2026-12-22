@@ -33,12 +33,6 @@ struct SettingsState {
     bound_keymaps: Vec<BoundKeymap>,
 }
 
-fn ensure_state(lua: &Lua) {
-    if lua.app_data_ref::<SettingsState>().is_none() {
-        lua.set_app_data(SettingsState::default());
-    }
-}
-
 /// Register plugin setting schemas once from the host (`bridge`).
 pub fn register_schemas(lua: &Lua, schemas: Vec<PluginSpec>) -> LuaResult<()> {
     let mut st = nvim::state_mut::<SettingsState>(lua)?;
@@ -149,7 +143,6 @@ fn normalize_lhs_list(value: &SettingValue) -> Vec<String> {
 }
 
 pub fn load_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     let path = config_path_str(lua)?;
     let Ok(content) = fs::read_to_string(&path) else {
         nvim::state_mut::<SettingsState>(lua)?.overrides.clear();
@@ -193,7 +186,6 @@ pub fn load_inner(lua: &Lua) -> LuaResult<()> {
 }
 
 pub fn save_inner(lua: &Lua) -> LuaResult<String> {
-    ensure_state(lua);
     let schemas = collect_schemas(lua);
     let mut plugins_tbl = toml::map::Map::new();
 
@@ -235,7 +227,6 @@ pub fn save_inner(lua: &Lua) -> LuaResult<String> {
 }
 
 fn get_override(lua: &Lua, plugin_id: &str, key: &str) -> Option<SettingValue> {
-    ensure_state(lua);
     let st = nvim::state_ref::<SettingsState>(lua).ok()?;
     st.overrides.get(plugin_id)?.get(key).cloned()
 }
@@ -252,7 +243,6 @@ pub fn set_value(
     value: SettingValue,
     save: bool,
 ) -> LuaResult<()> {
-    ensure_state(lua);
     let Some(item) = find_item(lua, plugin_id, key) else {
         return Err(LuaError::runtime(format!(
             "nvim_core: unknown setting {plugin_id}.{key}"
@@ -365,7 +355,6 @@ pub fn detect_conflicts_raw(lua: &Lua) -> Vec<ConflictEntry> {
 }
 
 fn apply_keymaps_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     let old_bindings: Vec<BoundKeymap> = {
         let mut st = nvim::state_mut::<SettingsState>(lua)?;
         std::mem::take(&mut st.bound_keymaps)
@@ -472,7 +461,6 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set(
         "register_action",
         lua.create_function(|lua, (action_id, handler): (String, LuaFunction)| {
-            ensure_state(lua);
             nvim::state_mut::<SettingsState>(lua)?
                 .actions
                 .insert(action_id, handler);

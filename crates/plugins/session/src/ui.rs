@@ -14,12 +14,6 @@ struct SessionState {
     touched_session: bool,
 }
 
-fn ensure_state(lua: &Lua) {
-    if lua.app_data_ref::<SessionState>().is_none() {
-        lua.set_app_data(SessionState::default());
-    }
-}
-
 fn sessions_dir(lua: &Lua) -> LuaResult<String> {
     let data = nvim::api(lua)?.stdpath("data")?;
     Ok(Path::new(&data)
@@ -73,7 +67,6 @@ fn should_auto_restore(lua: &Lua) -> LuaResult<bool> {
     if !SessionPlugin::settings(lua).get(crate::keys::AUTO_RESTORE) {
         return Ok(false);
     }
-    ensure_state(lua);
     let stdin = nvim::state_ref::<SessionState>(lua)?.started_with_stdin;
     if stdin {
         return Ok(false);
@@ -83,7 +76,6 @@ fn should_auto_restore(lua: &Lua) -> LuaResult<bool> {
 }
 
 fn delete_inner(lua: &Lua, cwd: Option<&str>) -> LuaResult<bool> {
-    ensure_state(lua);
     let path = session_path(lua, cwd)?;
     if !Path::new(&path).exists() {
         return Ok(false);
@@ -96,7 +88,6 @@ fn delete_inner(lua: &Lua, cwd: Option<&str>) -> LuaResult<bool> {
 }
 
 fn save_inner(lua: &Lua, force: bool, cwd: Option<&str>) -> LuaResult<bool> {
-    ensure_state(lua);
     let min_buffers = SessionPlugin::settings(lua)
         .get(crate::keys::MIN_BUFFERS)
         .max(1);
@@ -138,7 +129,6 @@ fn save_inner(lua: &Lua, force: bool, cwd: Option<&str>) -> LuaResult<bool> {
 }
 
 fn restore_inner(lua: &Lua, cwd: Option<&str>, silent: bool) -> LuaResult<bool> {
-    ensure_state(lua);
     let path = session_path(lua, cwd)?;
     let api = nvim::api(lua)?;
     if !Path::new(&path).is_file() {
@@ -159,7 +149,6 @@ fn restore_inner(lua: &Lua, cwd: Option<&str>, silent: bool) -> LuaResult<bool> 
 }
 
 fn setup_inner(lua: &Lua) -> LuaResult<()> {
-    ensure_state(lua);
     {
         let mut st = nvim::state_mut::<SessionState>(lua)?;
         if st.setup_done {
@@ -176,7 +165,6 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     stdin_opts.set(
         "callback",
         lua.create_function(|lua, ()| {
-            ensure_state(lua);
             nvim::state_mut::<SessionState>(lua)?.started_with_stdin = true;
             Ok(())
         })?,
@@ -207,7 +195,6 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
             let buftype = api.get_buf_option_str(lua, buf, "buftype")?;
             let name = api.buf_get_name(buf)?;
             if buftype.is_empty() && !name.is_empty() {
-                ensure_state(lua);
                 nvim::state_mut::<SessionState>(lua)?.touched_session = true;
             }
             Ok(())
