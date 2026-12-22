@@ -140,15 +140,14 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
     let mut lines: Vec<StyledLine> = Vec::new();
     let mut entries: Vec<TreeNodeEntry> = Vec::new();
 
-    let root_prefix = if root_expanded { "▾ " } else { "▸ " };
-    let root_text = format!("{root_prefix}{root_label}");
+    let root_prefix = if root_expanded { " " } else { " " };
     let root_hl = git_map
         .as_ref()
         .and_then(|map| map.get(&root.replace('\\', "/")))
         .and_then(|status| git_hl_group(status.as_str()));
     lines.push(match root_hl {
-        Some(hl) => StyledLine::styled(root_text, hl),
-        None => StyledLine::plain(root_text),
+        Some(hl) => StyledLine::styled(root_prefix, "Normal").push_styled(root_label, hl),
+        None => StyledLine::styled(root_prefix, "Normal").push_plain(root_label),
     });
     entries.push(TreeNodeEntry {
         path: root.clone(),
@@ -162,7 +161,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
             let indent_bytes = (node.depth + 1) * 2;
             let indent = " ".repeat(indent_bytes);
             let prefix = if node.is_dir {
-                if node.expanded { "▾ " } else { "▸ " }
+                if node.expanded { " " } else { " " }
             } else {
                 "  "
             };
@@ -172,12 +171,15 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
                 .and_then(|status| git_hl_group(status.as_str()));
 
             let styled_line = match hl {
-                Some(group) if node.is_dir => {
-                    StyledLine::plain(indent).push_styled(format!("{prefix}{}", node.name), group)
-                }
+                Some(group) if node.is_dir => StyledLine::plain(indent)
+                    .push_styled(prefix, "Normal")
+                    .push_styled(node.name, group),
                 Some(group) => {
                     StyledLine::plain(format!("{indent}{prefix}")).push_styled(node.name, group)
                 }
+                None if node.is_dir => StyledLine::plain(indent)
+                    .push_styled(prefix, "Normal")
+                    .push_plain(node.name),
                 None => StyledLine::plain(format!("{indent}{prefix}{}", node.name)),
             };
             lines.push(styled_line);
