@@ -199,6 +199,7 @@ fn score_subsequence(candidate: &str, query: &str, basename_start: usize) -> Opt
             if ci == prev_idx + 1 {
                 bonus += 15; // consecutive match
             } else {
+                // safe: clamped to 0..=8 before casting to i32.
                 bonus -= ((ci - prev_idx - 1).min(8)) as i32;
             }
         } else if ci == 0 || ci == basename_start {
@@ -259,7 +260,7 @@ pub fn fuzzy_score(candidate: &str, query: &str) -> Option<i32> {
     if stem.eq_ignore_ascii_case(q) {
         score += 20;
     }
-    // Favor shorter paths when scores are close.
+    // safe: clamped to 0..=60 before casting to i32.
     score -= (candidate.chars().count().min(60) as i32) / 4;
     Some(score)
 }

@@ -118,7 +118,19 @@ fn lua_to_setting_value(val: LuaValue) -> LuaResult<SettingValue> {
     match val {
         LuaValue::Boolean(b) => Ok(SettingValue::Bool(b)),
         LuaValue::Integer(n) => Ok(SettingValue::Int(n)),
-        LuaValue::Number(n) => Ok(SettingValue::Int(n.floor() as i64)),
+        LuaValue::Number(n) => {
+            let floored = n.floor();
+            if !floored.is_finite()
+                || floored < -9_223_372_036_854_775_808.0
+                || floored >= 9_223_372_036_854_775_808.0
+            {
+                return Err(LuaError::runtime(format!(
+                    "setting integer value out of range: {n}"
+                )));
+            }
+            // safe: `floored` is finite and strictly within `[-2^63, 2^63)`.
+            Ok(SettingValue::Int(floored as i64))
+        }
         LuaValue::String(s) => Ok(SettingValue::String(s.to_str()?.to_string())),
         LuaValue::Table(t) => {
             let list: Vec<String> = t.sequence_values::<String>().flatten().collect();

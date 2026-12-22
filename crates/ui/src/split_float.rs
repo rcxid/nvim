@@ -17,6 +17,13 @@ struct LayoutOpts {
     winhighlight: String,
 }
 
+fn normalize_ratio(value: Option<f64>, default: f64) -> f64 {
+    match value {
+        Some(r) if r.is_finite() => r.clamp(0.1, 1.0),
+        _ => default,
+    }
+}
+
 impl LayoutOpts {
     fn from_lua(opts: Option<&LuaTable>) -> LuaResult<Self> {
         let Some(tbl) = opts else {
@@ -33,9 +40,9 @@ impl LayoutOpts {
         Ok(Self {
             left_title: tbl.get("left_title")?,
             right_title: tbl.get("right_title")?,
-            width_ratio: tbl.get::<Option<f64>>("width_ratio")?.unwrap_or(0.8),
-            height_ratio: tbl.get::<Option<f64>>("height_ratio")?.unwrap_or(0.7),
-            left_ratio: tbl.get::<Option<f64>>("left_ratio")?.unwrap_or(0.52),
+            width_ratio: normalize_ratio(tbl.get("width_ratio")?, 0.8),
+            height_ratio: normalize_ratio(tbl.get("height_ratio")?, 0.7),
+            left_ratio: normalize_ratio(tbl.get("left_ratio")?, 0.52),
             winhighlight: tbl
                 .get::<Option<String>>("winhighlight")?
                 .unwrap_or_else(|| DEFAULT_WINHIGHLIGHT.to_string()),
@@ -57,14 +64,17 @@ struct PanePair<T> {
 
 fn compute_rects(ui_w: i64, ui_h: i64, opts: &LayoutOpts) -> PanePair<WinRect> {
     let eff_h = (ui_h).max(10);
+    // safe: ratios are normalized to finite 0.1..=1.0 and terminal dimensions fit well within i64/f64.
     let total_w = ((ui_w as f64 * opts.width_ratio).floor() as i64)
         .max(40)
         .min((ui_w - 4).max(40));
+    // safe: same as above.
     let total_h = ((eff_h as f64 * opts.height_ratio).floor() as i64)
         .max(10)
         .min((eff_h - 4).max(10));
 
     let gap = 2;
+    // safe: `total_w >= 40` and `left_ratio` is normalized to finite 0.1..=1.0.
     let left_w = (((total_w - gap) as f64 * opts.left_ratio).floor() as i64).max(20);
     let right_w = (total_w - gap - left_w).max(18);
 

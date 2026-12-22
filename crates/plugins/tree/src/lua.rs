@@ -160,6 +160,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
         let root_key = root.replace('\\', "/");
         if let Some(status) = map.get(&root_key) {
             if let Some(hl) = git_hl_group(status.as_str()) {
+                // safe: Neovim buffer line byte lengths fit well within i64.
                 hls.push((0, 0, root_text.len() as i64, hl));
             }
         }
@@ -182,6 +183,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
                 "  "
             };
             let text = format!("{indent}{prefix}{}", node.name);
+            // safe: buffer line count fits well within i64.
             let row = lines.len() as i64;
 
             if let Some(ref map) = git_map {
@@ -193,6 +195,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
                         } else {
                             indent.len() + prefix.len()
                         };
+                        // safe: byte offsets within a rendered tree line fit well within i64.
                         hls.push((row, col_start as i64, text.len() as i64, hl));
                     }
                 }
@@ -208,6 +211,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
         }
     }
 
+    // safe: buffer line count fits well within i64.
     let line_count = lines.len() as i64;
     {
         let api = nvim::api(lua)?;
@@ -239,7 +243,10 @@ fn current_node(lua: &Lua) -> LuaResult<Option<(i64, String, bool, bool, bool)>>
         .map_err(nvim::to_lua_err)?;
     let line = nvim::api(lua)?.win_get_cursor(win)?.row;
     let st = nvim::state_ref::<TreeState>(lua)?;
-    let Some(entry) = st.nodes.get((line - 1).max(0) as usize) else {
+    let Some(idx) = usize::try_from(line - 1).ok() else {
+        return Ok(None);
+    };
+    let Some(entry) = st.nodes.get(idx) else {
         return Ok(None);
     };
     Ok(Some((
@@ -321,6 +328,7 @@ fn collapse_or_parent_inner(lua: &Lua) -> LuaResult<()> {
         st.nodes.iter().position(|n| n.path == parent)
     };
     if let Some(idx) = parent_idx {
+        // safe: buffer line index fits well within i64.
         api.win_set_cursor(lua, win, (idx + 1) as i64, 0)?;
     }
     Ok(())

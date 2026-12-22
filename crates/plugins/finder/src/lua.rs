@@ -56,11 +56,13 @@ fn ensure_state(lua: &Lua) {
 
 fn effective_max_results(lua: &Lua) -> usize {
     let n = FinderPlugin::settings(lua).get(crate::keys::MAX_RESULTS);
+    // safe: clamped to 10..=500 before casting to usize.
     if n >= 10 { (n.min(500)) as usize } else { 100 }
 }
 
 fn effective_preview_lines(lua: &Lua) -> usize {
     let n = FinderPlugin::settings(lua).get(crate::keys::PREVIEW_LINES);
+    // safe: clamped to 20..=500 before casting to usize.
     if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
@@ -137,6 +139,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
             "No matching files."
         };
         nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
+        // safe: static ASCII message length fits well within i64.
         let hls = lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
         return set_pane_lines(&ui, "right", vec![msg.to_string()], Some(hls));
     };
@@ -161,6 +164,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
                 .lines()
                 .map(ToString::to_string)
                 .collect();
+            // safe: single preview error line byte length fits well within i64.
             let first_len = err_lines.first().map_or(0, |s| s.len()) as i64;
             nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
             let hls =
@@ -171,6 +175,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
             let msg = "(binary file - preview skipped)";
             nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
             let hls =
+                // safe: static ASCII message length fits well within i64.
                 lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
             set_pane_lines(&ui, "right", vec![msg.to_string()], Some(hls))
         }
@@ -179,6 +184,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
                 let msg = "(empty file)";
                 nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
                 let hls =
+                    // safe: static ASCII message length fits well within i64.
                     lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
                 return set_pane_lines(&ui, "right", vec![msg.to_string()], Some(hls));
             }
@@ -188,6 +194,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
                     Some(l) if l >= 1 && l <= lines.len() => {
                         Some(lua.create_sequence_from([make_hl(
                             lua,
+                            // safe: `l` is guarded by `1 <= l <= lines.len()`, which fits well within i64.
                             (l - 1) as i64,
                             0,
                             lines[l - 1].len() as i64,
@@ -208,6 +215,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
             if mode == FinderMode::Grep {
                 if let Some(l) = match_item.line {
                     if l >= 1 && l <= lines.len() {
+                        // safe: `l` is guarded by `1 <= l <= lines.len()`, which fits well within i64.
                         let _ = api.win_set_cursor(lua, right_win, l as i64, 0);
                         let vim: LuaTable = lua.globals().get("vim")?;
                         let api_tbl: LuaTable = vim.get("api")?;
@@ -251,6 +259,7 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
         } else {
             "(no matches)"
         };
+        // safe: static ASCII message length fits well within i64.
         let hls = lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
         set_pane_lines(&ui, "left", vec![msg.to_string()], Some(hls))?;
         nvim::state_mut::<FinderState>(lua)?.selected = 1;
@@ -269,6 +278,7 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
             lines.push(format!(" {loc}  {snippet}"));
             hls.set(
                 hl_idx,
+                // safe: result index and `loc` byte length fit well within i64.
                 make_hl(lua, idx as i64, 1, (1 + loc.len()) as i64, "Comment")?,
             )?;
             hl_idx += 1;
@@ -280,6 +290,7 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
                 if slash > 0 {
                     hls.set(
                         hl_idx,
+                        // safe: result index and path byte offset fit well within i64.
                         make_hl(lua, idx as i64, 1, (slash + 2) as i64, "Comment")?,
                     )?;
                     hl_idx += 1;
@@ -293,6 +304,7 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
     nvim::state_mut::<FinderState>(lua)?.selected = clamped;
 
     let left_win: i64 = ui.get("left_win")?;
+    // safe: `clamped` is in `1..=matches.len()`, which fits well within i64.
     nvim::api(lua)?.win_set_cursor(lua, left_win, clamped as i64, 0)?;
     render_preview(lua)
 }
@@ -347,22 +359,34 @@ fn move_inner(lua: &Lua, delta: isize) -> LuaResult<()> {
     }
     let (ui, next) = {
         let mut st = nvim::state_mut::<FinderState>(lua)?;
-        let len = st.matches.len() as isize;
+        let len = st.matches.len();
         if len == 0 {
             return Ok(());
         }
-        let mut next = st.selected as isize + delta;
-        if next < 1 {
-            next = len;
-        } else if next > len {
-            next = 1;
-        }
-        st.selected = next as usize;
+        let next = if delta >= 0 {
+            let step = delta.unsigned_abs() % len;
+            let current = st.selected.clamp(1, len);
+            if current + step > len {
+                current + step - len
+            } else {
+                current + step
+            }
+        } else {
+            let step = delta.unsigned_abs() % len;
+            let current = st.selected.clamp(1, len);
+            if current <= step {
+                current + len - step
+            } else {
+                current - step
+            }
+        };
+        st.selected = next;
         (
             st.ui
                 .clone()
                 .context("finder UI is not open")
                 .map_err(nvim::to_lua_err)?,
+            // safe: `next` is guaranteed in `1..=matches.len()`, which fits well within i64.
             next as i64,
         )
     };
@@ -420,6 +444,7 @@ fn open_selected_inner(lua: &Lua) -> LuaResult<()> {
             .join(&item.rel_path)
             .to_string_lossy()
             .to_string();
+        // safe: file line/column numbers fit well within i64.
         (abs, item.line.map(|l| l as i64), item.col.map(|c| c as i64))
     };
 

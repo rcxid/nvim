@@ -133,10 +133,10 @@ fn current_entry(lua: &Lua) -> LuaResult<Option<Entry>> {
     let left_win: i64 = ui.get("left_win")?;
     let line = nvim::api(lua)?.win_get_cursor(left_win)?.row;
     let st = nvim::state_ref::<SettingsUiState>(lua)?;
-    Ok(st
-        .entries
-        .get((line - 1).max(0) as usize)
-        .and_then(Clone::clone))
+    let Some(idx) = usize::try_from(line - 1).ok() else {
+        return Ok(None);
+    };
+    Ok(st.entries.get(idx).and_then(Clone::clone))
 }
 
 fn render_right(lua: &Lua) -> LuaResult<()> {
@@ -155,6 +155,7 @@ fn render_right(lua: &Lua) -> LuaResult<()> {
     let mut hl_idx = 1;
 
     let mut add_line = |text: String, group: Option<&str>| -> LuaResult<()> {
+        // safe: UI buffer line count and byte lengths fit well within i64.
         let row = lines.len() as i64;
         let len = text.len() as i64;
         lines.push(text);
@@ -299,10 +300,12 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     let mut hl_idx = 1;
 
     for (s_idx, spec) in schemas.iter().enumerate() {
+        // safe: UI buffer line count fits well within i64.
         let header_row = lines.len() as i64;
         let header_text = format!("▾ {}", spec.name);
         hls.set(
             hl_idx,
+            // safe: header byte length fits well within i64.
             make_hl(lua, header_row, 0, header_text.len() as i64, "Title")?,
         )?;
         hl_idx += 1;
@@ -322,6 +325,7 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
 
             let prefix = format!("  {marker} {:<22} ", item.label);
             let row_text = format!("{prefix}{val_str}");
+            // safe: UI buffer line count fits well within i64.
             let row_idx = lines.len() as i64;
 
             if modified {
@@ -340,6 +344,7 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
                 make_hl(
                     lua,
                     row_idx,
+                    // safe: rendered row byte offsets fit well within i64.
                     prefix.len() as i64,
                     row_text.len() as i64,
                     val_group,
@@ -364,10 +369,12 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         lines.push("No configurable plugins registered.".into());
     }
 
+    // safe: UI buffer line count fits well within i64.
     let line_count = lines.len() as i64;
     let first_item_line = entries
         .iter()
         .position(|e| matches!(e, Some(Entry::Item { .. })))
+        // safe: UI buffer line index fits well within i64.
         .map_or(1, |idx| (idx + 1) as i64);
 
     nvim::state_mut::<SettingsUiState>(lua)?.entries = entries;

@@ -60,6 +60,7 @@ fn format_mtime(lua: &Lua, secs: u64) -> String {
 }
 
 fn format_size(bytes: u64) -> String {
+    // safe: byte count displayed as human-readable size.
     if bytes >= 1024 * 1024 {
         format!("{:.1}M", bytes as f64 / (1024.0 * 1024.0))
     } else if bytes >= 1024 {
@@ -84,6 +85,7 @@ fn effective_file_types(lua: &Lua) -> Vec<String> {
 
 fn effective_preview_lines(lua: &Lua) -> usize {
     let n = ScratchPlugin::settings(lua).get(crate::keys::PREVIEW_LINES);
+    // safe: clamped to 20..=500 before casting to usize.
     if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
@@ -143,7 +145,9 @@ fn current_file(lua: &Lua) -> LuaResult<Option<ScratchFile>> {
     let left_win: i64 = ui.get("left_win")?;
     let line = nvim::api(lua)?.win_get_cursor(left_win)?.row;
     let st = nvim::state_ref::<ScratchState>(lua)?;
-    Ok(st.files.get((line - 1).max(0) as usize).cloned())
+    Ok(usize::try_from(line - 1)
+        .ok()
+        .and_then(|idx| st.files.get(idx).cloned()))
 }
 
 fn render_preview(lua: &Lua) -> LuaResult<()> {
@@ -162,6 +166,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
         let msg2 = "Press n to create one.";
         nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
         let hls = lua.create_sequence_from([
+            // safe: static ASCII message lengths fit well within i64.
             make_hl(lua, 0, 0, msg1.len() as i64, "Comment")?,
             make_hl(lua, 2, 0, msg2.len() as i64, "Comment")?,
         ])?;
@@ -179,6 +184,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
                 .lines()
                 .map(ToString::to_string)
                 .collect();
+            // safe: single preview error line byte length fits well within i64.
             let first_len = err_lines.first().map_or(0, |s| s.len()) as i64;
             nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
             let hls =
@@ -189,6 +195,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
             let msg = "(empty file)";
             nvim::api(lua)?.set_buf_option(lua, right_buf, "filetype", "")?;
             let hls =
+                // safe: static ASCII message length fits well within i64.
                 lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
             set_pane_lines(&ui, "right", vec![msg.to_string()], Some(hls))
         }
@@ -224,6 +231,7 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     if files.is_empty() {
         nvim::state_mut::<ScratchState>(lua)?.files.clear();
         let msg = "(no scratch files yet - press n to create)";
+        // safe: static ASCII message length fits well within i64.
         let hls = lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
         set_pane_lines(&ui, "left", vec![msg.to_string()], Some(hls))?;
         return render_preview(lua);
@@ -238,6 +246,7 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
             format_mtime(lua, file.modified_secs)
         );
         let line = format!(" {:<24}  {}", file.name, meta);
+        // safe: `line` contains `meta` and list line count/byte lengths fit well within i64.
         let meta_start = (line.len() - meta.len()) as i64;
         hls.set(
             idx + 1,
@@ -249,6 +258,7 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     nvim::state_mut::<ScratchState>(lua)?.files = files;
 
     set_pane_lines(&ui, "left", lines, Some(hls))?;
+    // safe: scratch file list count fits well within i64.
     let target = prev_line.clamp(1, file_count as i64);
     nvim::api(lua)?.win_set_cursor(lua, left_win, target, 0)?;
     render_preview(lua)

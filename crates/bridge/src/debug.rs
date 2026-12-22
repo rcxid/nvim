@@ -6,6 +6,7 @@ const MIB: f64 = 1024.0 * KIB;
 const GIB: f64 = 1024.0 * MIB;
 
 fn format_bytes(bytes: usize) -> String {
+    // safe: display-only formatting of Lua VM memory usage.
     let bytes = bytes as f64;
     if bytes >= GIB {
         format!("{:.2} GiB", bytes / GIB)

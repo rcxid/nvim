@@ -135,12 +135,15 @@ fn validate_file_name(name: &str) -> Result<String, String> {
 fn utc_yyyymmdd() -> String {
     let days = SystemTime::now()
         .duration_since(UNIX_EPOCH)
+        // safe: `u64::MAX / 86_400` (~2.1e14) fits comfortably in i64.
         .map(|d| (d.as_secs() / 86_400) as i64)
         .unwrap_or(0);
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    // safe: `z - era * 146_097` is always in `0..=146_096`.
     let doe = (z - era * 146_097) as u64;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    // safe: `yoe` is always in `0..=399`.
     let y = (yoe as i64) + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
