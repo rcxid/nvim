@@ -134,6 +134,11 @@ fn configure_term_win(lua: &Lua, win: i64) -> LuaResult<()> {
     Ok(())
 }
 
+fn set_bottom_winbar(lua: &Lua, win: i64, instance: &TermInstance) -> LuaResult<()> {
+    let title = float_title(lua, instance).replace('%', "%%");
+    nvim::api(lua)?.set_win_option(lua, win, "winbar", format!(" {title} "))
+}
+
 fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> LuaResult<i64> {
     if let Some(existing) = current_win_valid(lua)? {
         let cur_mode = nvim::state_ref::<TermState>(lua)?.mode;
@@ -154,6 +159,8 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
                 let api = nvim::api(lua)?;
                 api.win_set_buf(existing, instance.buf)?;
                 api.set_current_win(existing)?;
+                drop(api);
+                set_bottom_winbar(lua, existing, instance)?;
                 enter_terminal_insert(lua)?;
                 return Ok(existing);
             }
@@ -185,6 +192,8 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
             let h = bottom_height(lua);
             let _ = api.cmd(&format!("resize {h}"));
             configure_term_win(lua, w)?;
+            drop(api);
+            set_bottom_winbar(lua, w, instance)?;
             (w, None)
         }
     };

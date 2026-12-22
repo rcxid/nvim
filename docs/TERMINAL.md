@@ -1,6 +1,6 @@
 # `terminal` 插件设计方案（v1）
 
-> 状态：**已确认待开发**  
+> 状态：**已完成（v1）**  
 > 目标：基于 Neovim 内置 `:terminal` 与 `nvim_ui`（`Popup` / `Confirm` / `Menu` / `Toast` / `WinRect`），实现零第三方依赖的轻量**多实例终端插件**，支持 **悬浮浮窗** 与 **编辑区下方分屏** 两种打开方式，区分 **隐藏** 与 **关闭**，并接入统一 `Settings` 配置体系。
 
 ---
@@ -14,7 +14,8 @@ crates/plugins/terminal/
     ├── lib.rs       # TerminalPlugin + impl Plugin（NAME / schema / build）
     ├── config.rs    # PLUGIN_ID + keys + plugin_spec()
     ├── core.rs      # 纯 Rust：shell 解析、实例列表/命名/激活状态管理 + 单元测试（零 mlua）
-    └── ui.rs        # Neovim 交互：float/bottom 挂载、隐藏/Confirm 关闭、多实例切换、VimLeavePre 清理
+    ├── picker.rs    # 多实例选择弹窗（基于 ViewLayout + Menu，支持 <CR>/n/d/q/<Esc>）
+    └── ui.rs        # Neovim 交互：Popup 悬浮/bottom 分屏与 winbar、隐藏/Confirm 关闭、滚轮守卫、VimLeavePre 清理
 ```
 
 ---
@@ -45,8 +46,13 @@ crates/plugins/terminal/
 - `VimResized` 自动重算居中尺寸。
 
 ### 3.2 编辑区下方模式（`bottom`）
-- **布局约束**：只拆分**主编辑区窗口**（跳过 `tree` 侧边栏），使用 `belowright split` + `win_set_height(bottom_height)`，保证 `tree` 始终保持在左侧全高。
+- **布局约束**：只拆分**主编辑区窗口**（跳过 `tree` 侧边栏），使用 `belowright split` + `resize {bottom_height}`，保证 `tree` 始终保持在左侧全高。
 - 若当前仅有 `tree` 窗口且无普通编辑窗，则先在右侧分出编辑区再在下方打开终端（由 `tree` 自身的宽度守卫保持 `tree` 宽度）。
+- 窗口顶部通过 `winbar` 展示当前实例与 shell（如 `Terminal: term-1 (fish) [1/2]`），并在切换实例时同步更新。
+
+### 3.3 滚轮历史保护
+- `t` 模式下仅当存在历史输出（`w0 > 1`）时才允许 `<ScrollWheelUp>` 向上滚屏，无历史时为空操作，避免光标跑偏。
+- `n` 模式下 `<ScrollWheelDown>` 滚回底部后自动 `startinsert` 回到 `t` 模式。
 
 ---
 
