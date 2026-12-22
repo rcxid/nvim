@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -143,6 +144,63 @@ fn find_repo_root(dir: &str) -> Option<PathBuf> {
     }
 }
 
+/// Parse `.git/HEAD` content into a branch name or detached short SHA.
+pub fn parse_head_content(content: &str) -> Option<String> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(ref_path) = trimmed.strip_prefix("ref:") {
+        let ref_name = ref_path.trim();
+        let branch = ref_name
+            .strip_prefix("refs/heads/")
+            .unwrap_or(ref_name)
+            .to_string();
+        return (!branch.is_empty()).then_some(branch);
+    }
+    // Detached HEAD commit hash -> short 7-char prefix.
+    Some(trimmed.chars().take(7).collect())
+}
+
+/// Resolve the `.git/HEAD` path for `dir` iteratively (no recursion), supporting
+/// standard repositories as well as worktrees/submodules where `.git` is a file.
+fn find_git_head(dir: &str) -> Option<PathBuf> {
+    let mut current = Some(Path::new(dir));
+    while let Some(path) = current {
+        let dot_git = path.join(".git");
+        if dot_git.is_dir() {
+            let head = dot_git.join("HEAD");
+            if head.is_file() {
+                return Some(head);
+            }
+        } else if dot_git.is_file() {
+            if let Ok(content) = fs::read_to_string(&dot_git) {
+                if let Some(gitdir) = content.trim().strip_prefix("gitdir:") {
+                    let gitdir_path = Path::new(gitdir.trim());
+                    let resolved = if gitdir_path.is_absolute() {
+                        gitdir_path.to_path_buf()
+                    } else {
+                        path.join(gitdir_path)
+                    };
+                    let head = resolved.join("HEAD");
+                    if head.is_file() {
+                        return Some(head);
+                    }
+                }
+            }
+        }
+        current = path.parent();
+    }
+    None
+}
+
+/// Return the current Git branch name (or detached short SHA) for `dir` without spawning `git`.
+pub fn current_branch(dir: &str) -> Option<String> {
+    let head_path = find_git_head(dir)?;
+    let content = fs::read_to_string(head_path).ok()?;
+    parse_head_content(&content)
+}
+
 /// Return a map from normalized absolute path -> `GitStatus` for the repository containing `dir`.
 /// Returns an empty map if `dir` is not inside a Git repository or `git` fails.
 pub fn repo_status(dir: &str) -> HashMap<String, GitStatus> {
@@ -232,5 +290,29 @@ mod tests {
     fn non_repo_returns_empty_map() {
         let map = repo_status("/tmp");
         assert!(map.is_empty());
+    }
+
+    #[test]
+    fn parse_head_handles_branch_and_detached_sha() {
+        assert_eq!(
+            parse_head_content("ref: refs/heads/main\n"),
+            Some("main".into())
+        );
+        assert_eq!(
+            parse_head_content("ref: refs/heads/feat/statusline\n"),
+            Some("feat/statusline".into())
+        );
+        assert_eq!(
+            parse_head_content("8df32a5b894fa17e9d088d20f929c5ec835a6bd7\n"),
+            Some("8df32a5".into())
+        );
+        assert_eq!(parse_head_content("   "), None);
+    }
+
+    #[test]
+    fn current_branch_finds_repo_head_in_subdir() {
+        let branch = current_branch(env!("CARGO_MANIFEST_DIR"));
+        assert!(branch.is_some());
+        assert_eq!(current_branch("/tmp"), None);
     }
 }

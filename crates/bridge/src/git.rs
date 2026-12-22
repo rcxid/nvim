@@ -13,5 +13,9 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
             Ok(out)
         })?,
     )?;
+    tbl.set(
+        "branch",
+        lua.create_function(|_, dir: String| Ok(nvim_git::current_branch(&dir)))?,
+    )?;
     Ok(tbl)
 }

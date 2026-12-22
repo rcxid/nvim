@@ -278,7 +278,47 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 14. 关键技术注意点
+## 14. `statusline` 规划（v1）
+
+极简原生全局状态栏（`laststatus = 3`），遵循项目当前最佳平衡点：**高频渲染逻辑留在极简 Lua（`lua/config/statusline.lua`），Git 分支读取复用 Rust `crates/git`**。
+
+### 14.1 布局设计
+
+```text
+ NORMAL │ main │ crates/git/src/lib.rs +                     E:0 W:1 │ rust │ 42:12  58%
+```
+
+- **左侧**：
+  - 当前模式标签（`NORMAL` / `INSERT` / `VISUAL` / `V-LINE` / `V-BLOCK` / `REPLACE` / `COMMAND` / `TERMINAL`）
+  - Git 分支名（非 Git 仓库自动隐藏；仅在切换目录、聚焦窗口或保存文件时刷新缓存，重绘零 IO）
+  - 当前文件名（相对路径或 `:t`）+ 修改标记 `+` + 只读标记 `RO`
+- **右侧**：
+  - LSP 诊断计数（仅当存在 `ERROR` / `WARN` 时显示 `E:n` / `W:n`，使用 `DiagnosticError` / `DiagnosticWarn` 高亮）
+  - 文件类型（`bo.filetype`，为空时隐藏）
+  - 光标位置与滚动进度（`%l:%c  %p%%`）
+
+### 14.2 Rust 侧（`crates/git` & `crates/bridge/src/git.rs`）
+
+- 新增 `current_branch(dir: &str) -> Option<String>`：
+  - 优先向上查找 `.git/HEAD` 直接解析 `ref: refs/heads/<branch>`（或 detached HEAD 短 hash），**零子进程开销、跨平台、不依赖 `git` 命令**；
+  - 在 `crates/bridge/src/git.rs` 暴露 `git.branch(dir)`。
+- 注意：查找父目录 `.git` 严格使用 `while` 循环（遵守 `AGENTS.md` 禁止递归规范）。
+
+### 14.3 Lua 侧（`lua/config/statusline.lua`）
+
+- 设置 `vim.o.laststatus = 3`（全局单条状态栏，配合 `tree` 侧边栏更整洁）与 `vim.o.showmode = false`（避免命令行重复显示模式）。
+- 仅使用 Neovim 原生高亮组（`StatusLine`、`DiagnosticError`、`DiagnosticWarn`、`Comment` 等），自动跟随当前主题。
+- 缓存分支名，在 `VimEnter`、`DirChanged`、`FocusGained`、`BufWritePost` 时刷新。
+- 启动时在 `init.lua` 调用 `require("config.statusline").setup()`。
+
+### 14.4 后续可扩展
+
+- 接入 Settings UI 开关（如是否显示 Git 分支 / 诊断 / 相对路径 vs 文件名）。
+- 在状态栏显示已附加的 LSP client 名称。
+
+---
+
+## 15. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings.schemas_json()` 均直接复用该表，新增插件只需追加 1 项即可自动接入懒加载与 Settings UI。
 2. **轻量 `NvimApi` 封装（不依赖 `nvim-oxi`）**：`crates/bridge/src/nvim.rs` 将高频 `vim.api` / `vim.fn` / `vim.keymap` / `vim.filetype` / `vim.ui` 函数缓存在 `mlua` `AppData` 中（以 **`Rc<NvimApi>`** 存放：Neovim Lua 状态严格单线程，返回 `Rc::clone` 只需一次非原子引用计数 +1，比逐个 clone 句柄或使用 `Arc` 更轻，且能立即释放 `AppDataRef` 借用避免重入回调 panic），零 C ABI 耦合；已完成 `split_float`、`tree`、`finder`、`scratch`、`settings_ui`、`comment`、`settings`（直接用 `toml` 读写 `settings.toml`，消除 Rust→Lua→Rust 往返）全部迁移。
@@ -287,7 +327,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ---
 
-## 15. 分阶段路线图
+## 16. 分阶段路线图
 
 - **Phase 1：工程骨架与链路验证（已完成）**
   - 初始化 `.gitignore`、`Cargo.toml` Workspace（Rust 2024、`crates/*`）、`crates/core`、`crates/bridge`、`crates/comment`
@@ -304,7 +344,9 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
   - **Step 3B（已完成）**：开发 `crates/tree`（左侧项目文件树 v1）并接入 Settings Schema
   - **Step 3C（已完成）**：开发 `crates/git` v1（状态解析 + 目录冒泡 + 集成进 `tree`）
   - **Step 3D（已完成）**：开发 `crates/scratch` v1（持久化临时文件管理 + 双栏列表/预览浮窗）
-  - **Step 3E（当前）**：开发 `crates/finder` v1（全局模糊文件搜索 + 实时预览）
+  - **Step 3E（已完成）**：开发 `crates/finder` v1/v2（全局模糊文件搜索 + `live_grep` + 实时预览）
+  - **Step 3F（已完成）**：通过 `Rc<NvimApi>` 将全部插件与 UI 状态收口至 Rust，清理 Lua 转发壳（2,283 → 330 行）
+  - **Step 3G（规划中）**：极简原生 `statusline` + `crates/git` 无子进程 `current_branch`
   - 在 `crates/core` 中引入共享异步任务/线程通知机制（按需将大仓库 `git status` 移至后台线程）
 - **Phase 4：跨平台验证**
   - 在 Linux 与 Windows 环境验证构建脚本与 `mlua` 链接流程
