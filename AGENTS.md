@@ -56,6 +56,7 @@ nvim_core_types = { workspace = true }
 
 - **禁止使用递归**：所有树/图/目录遍历等逻辑统一使用显式栈（`Vec`）或循环实现，避免深层数据导致栈溢出。
 - **禁止使用 tuple 作为返回类型**：函数/方法返回值禁止使用非单元 tuple（如 `(i64, i64)`、`Option<(A, B)>`、`LuaResult<(A, B)>`），统一使用具名结构体（如 `CursorPos { row, col }`、`PanePair<T> { left, right }`）或仅返回实际需要的单值，保证调用端语义清晰。
+- **禁止使用可能不安全的 `as` 类型转换**：严禁对外部输入（Lua 数值、浮点比例等）或未确认边界的整数直接 `as` 强转，应优先使用 `try_from` / `is_finite()` + `clamp` / 范围校验 / 无符号运算替代；确认安全的 `as` 转换必须在代码上方标注 `// safe: <原因>`（如值域已 clamp、数学上界保证、Neovim 行号/字节偏移等）。
 - **禁止使用 `.unwrap()` / `.expect()`**（含单元测试 `#[cfg(test)]`）：统一使用 `anyhow` 传递错误上下文；单元测试可直接返回 `anyhow::Result<()>`（或 `Result<(), String>`）并用 `?` 传播。
   - **静态文案**用直接求值：`.context("error msg")?`
   - **动态文案**用惰性求值：`.with_context(|| format!("failed to open {path}"))?`
