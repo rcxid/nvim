@@ -7,7 +7,7 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
-    components::{InputOpts, MenuOpts, PreviewOpts},
+    components::{Confirm, ConfirmOpts, InputOpts, MenuOpts, PreviewOpts},
     layout::{Size, WinRect},
     renderer::PaneView,
 };
@@ -595,13 +595,8 @@ fn delete_selected_inner(lua: &Lua) -> LuaResult<()> {
     let Some(file) = current_file(lua)? else {
         return Ok(());
     };
-    let opts = lua.create_table_with_capacity(0, 1)?;
-    opts.set("prompt", format!("Delete scratch file {}?", file.name))?;
     let target = file.path;
-    let cb = lua.create_function(move |lua, choice: Option<String>| {
-        if choice.as_deref() != Some("Yes") {
-            return Ok(());
-        }
+    let on_confirm = lua.create_function(move |lua, ()| {
         let dir = scratch_dir(lua)?;
         if let Err(err) = crate::delete_file(&dir, &target) {
             nvim::api(lua)?.notify_warn(&format!("nvim_core: {err}"))?;
@@ -609,7 +604,16 @@ fn delete_selected_inner(lua: &Lua) -> LuaResult<()> {
         }
         render_list(lua, true)
     })?;
-    nvim::api(lua)?.ui_select(vec!["No".into(), "Yes".into()], &opts, cb)
+    Confirm::open(
+        lua,
+        ConfirmOpts::default()
+            .with_title("Delete Scratch")
+            .with_message(format!("Delete {}?", file.name))
+            .with_confirm_label("Delete")
+            .with_cancel_label("Cancel"),
+        on_confirm,
+    )?;
+    Ok(())
 }
 
 fn open_list_inner(lua: &Lua) -> LuaResult<()> {
