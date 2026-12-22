@@ -3,6 +3,7 @@
 local M = {}
 
 local _cached_branch = nil
+local _last_file_buf = nil
 local _setup_done = false
 
 local MODE_LABELS = {
@@ -111,8 +112,21 @@ local function diagnostics_part(buf)
   return table.concat(parts, " ") .. "%#StatusLine#"
 end
 
+local function resolve_display_buf(win, buf)
+  local bo = vim.bo[buf]
+  if bo.buftype ~= "terminal" and bo.filetype ~= "nvim_core_tree" then
+    _last_file_buf = buf
+    return win, buf
+  end
+  if bo.buftype == "terminal" and _last_file_buf and vim.api.nvim_buf_is_valid(_last_file_buf) then
+    return win, _last_file_buf
+  end
+  return win, buf
+end
+
 function M.render()
-  local win, buf = active_win_buf()
+  local win, raw_buf = active_win_buf()
+  local _, buf = resolve_display_buf(win, raw_buf)
   local ft = vim.bo[buf].filetype
 
   if ft == "nvim_core_tree" then
@@ -145,7 +159,7 @@ function M.setup()
   end
   _setup_done = true
 
-  vim.o.laststatus = 2
+  vim.o.laststatus = 3
   vim.o.showmode = false
   vim.o.statusline = "%!v:lua.require('config.statusline').render()"
 
