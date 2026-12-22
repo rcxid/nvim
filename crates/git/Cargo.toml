@@ -1,6 +1,0 @@
-[package]
-name = "nvim_git"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]

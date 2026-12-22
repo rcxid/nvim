@@ -1,0 +1,8 @@
+[package]
+name = "nvim_ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mlua = { workspace = true }
+nvim_sdk = { workspace = true }

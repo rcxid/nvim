@@ -45,12 +45,18 @@
 │   ├── ui/                     # 后续按需抽象的薄 Lua 原生 UI 组件
 │   └── nvim_core.so            # 构建产物（Windows 为 .dll，已被 .gitignore 忽略）
 └── crates/
-    ├── bridge/                 # 唯一的 cdylib：mlua 入口，聚合导出各插件模块
-    ├── core/                   # 公共类型与工具（数据结构、错误处理、异步通道等）
-    ├── comment/                # rlib：代码注释插件（首个验证插件）
-    ├── session/                # rlib：会话记忆插件（自动保存/恢复）
-    ├── tree/                   # rlib：项目文件树插件（后续）
-    └── git/                    # rlib：Git 插件（后续）
+    ├── bridge/                 # 唯一的 cdylib：MODULES 注册表 + debug（~50 行）
+    ├── core/                   # 纯数据契约（PluginSpec / SettingKind / RenderLine，无 mlua）
+    ├── sdk/                    # 运行时 SDK（Rc<NvimApi> / to_lua_err / state_ref / settings store）
+    ├── ui/                     # 通用 UI 组件库（split_float 等）
+    └── plugins/                # 业务插件（核心逻辑 + plugin_spec + Lua UI 高内聚）
+        ├── comment/            # 代码注释插件
+        ├── finder/             # 模糊文件搜索 + live_grep
+        ├── git/                # Git 状态与分支
+        ├── scratch/            # 持久化临时文件管理
+        ├── session/            # 会话记忆
+        ├── settings_ui/        # 双栏 Settings 界面
+        └── tree/               # 左侧项目文件树
 ```
 
 ---

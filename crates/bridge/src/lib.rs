@@ -1,28 +1,18 @@
-mod comment;
 mod debug;
-mod finder;
-mod git;
-mod nvim;
-mod scratch;
-mod session;
-mod settings;
-mod settings_ui;
-mod split_float;
-mod tree;
 
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
 
-pub(crate) struct ModuleEntry {
-    pub(crate) name: &'static str,
-    pub(crate) build: fn(&Lua) -> LuaResult<LuaTable>,
-    pub(crate) schema: Option<fn() -> PluginSpec>,
+struct ModuleEntry {
+    name: &'static str,
+    build: fn(&Lua) -> LuaResult<LuaTable>,
+    schema: Option<fn() -> PluginSpec>,
 }
 
-pub(crate) const MODULES: &[ModuleEntry] = &[
+const MODULES: &[ModuleEntry] = &[
     ModuleEntry {
         name: "comment",
-        build: comment::build,
+        build: nvim_comment::lua::build,
         schema: Some(nvim_comment::plugin_spec),
     },
     ModuleEntry {
@@ -32,48 +22,54 @@ pub(crate) const MODULES: &[ModuleEntry] = &[
     },
     ModuleEntry {
         name: "finder",
-        build: finder::build,
+        build: nvim_finder::lua::build,
         schema: Some(nvim_finder::plugin_spec),
     },
     ModuleEntry {
         name: "git",
-        build: git::build,
+        build: nvim_git::lua::build,
         schema: None,
     },
     ModuleEntry {
         name: "scratch",
-        build: scratch::build,
+        build: nvim_scratch::lua::build,
         schema: Some(nvim_scratch::plugin_spec),
     },
     ModuleEntry {
         name: "session",
-        build: session::build,
+        build: nvim_session::lua::build,
         schema: Some(nvim_session::plugin_spec),
     },
     ModuleEntry {
         name: "settings",
-        build: settings::build,
+        build: nvim_sdk::settings::build,
         schema: None,
     },
     ModuleEntry {
         name: "settings_ui",
-        build: settings_ui::build,
+        build: nvim_settings_ui::build,
         schema: None,
     },
     ModuleEntry {
         name: "split_float",
-        build: split_float::build,
+        build: nvim_ui::split_float::build,
         schema: None,
     },
     ModuleEntry {
         name: "tree",
-        build: tree::build,
+        build: nvim_tree::lua::build,
         schema: Some(nvim_tree::plugin_spec),
     },
 ];
 
 #[mlua::lua_module]
 fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
+    let schemas: Vec<PluginSpec> = MODULES
+        .iter()
+        .filter_map(|entry| entry.schema.map(|f| f()))
+        .collect();
+    nvim_sdk::settings::register_schemas(lua, schemas)?;
+
     let exports = lua.create_table()?;
     exports.set("version", nvim_core_types::version())?;
     exports.set(

@@ -166,23 +166,26 @@ dependencies = [
 name = "nvim_comment"
 version = "0.1.0"
 dependencies = [
+ "mlua",
  "nvim_core_types",
+ "nvim_sdk",
 ]
 
 [[package]]
 name = "nvim_core"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "mlua",
  "nvim_comment",
  "nvim_core_types",
  "nvim_finder",
  "nvim_git",
  "nvim_scratch",
+ "nvim_sdk",
  "nvim_session",
+ "nvim_settings_ui",
  "nvim_tree",
- "toml",
+ "nvim_ui",
 ]
 
 [[package]]
@@ -198,32 +201,78 @@ dependencies = [
 name = "nvim_finder"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "mlua",
  "nvim_core_types",
+ "nvim_sdk",
+ "nvim_ui",
 ]
 
 [[package]]
 name = "nvim_git"
 version = "0.1.0"
+dependencies = [
+ "mlua",
+]
 
 [[package]]
 name = "nvim_scratch"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "mlua",
  "nvim_core_types",
+ "nvim_sdk",
+ "nvim_ui",
+]
+
+[[package]]
+name = "nvim_sdk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mlua",
+ "nvim_core_types",
+ "toml",
 ]
 
 [[package]]
 name = "nvim_session"
 version = "0.1.0"
 dependencies = [
+ "mlua",
  "nvim_core_types",
+ "nvim_sdk",
+]
+
+[[package]]
+name = "nvim_settings_ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
+ "nvim_ui",
 ]
 
 [[package]]
 name = "nvim_tree"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "mlua",
  "nvim_core_types",
+ "nvim_git",
+ "nvim_sdk",
+]
+
+[[package]]
+name = "nvim_ui"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "nvim_sdk",
 ]
 
 [[package]]
