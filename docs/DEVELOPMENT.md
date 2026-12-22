@@ -330,6 +330,9 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 2. **轻量 `NvimApi` 封装（不依赖 `nvim-oxi`）**：`crates/bridge/src/nvim.rs` 将高频 `vim.api` / `vim.fn` / `vim.keymap` / `vim.filetype` / `vim.ui` 函数缓存在 `mlua` `AppData` 中（以 **`Rc<NvimApi>`** 存放：Neovim Lua 状态严格单线程，返回 `Rc::clone` 只需一次非原子引用计数 +1，比逐个 clone 句柄或使用 `Arc` 更轻，且能立即释放 `AppDataRef` 借用避免重入回调 panic），零 C ABI 耦合；已完成 `split_float`、`tree`、`finder`、`scratch`、`settings_ui`、`comment`、`settings`（直接用 `toml` 读写 `settings.toml`，消除 Rust→Lua→Rust 往返）全部迁移。
 3. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
 4. **macOS 动态库链接**：如编译阶段出现未定义 Lua 符号问题，在 `.cargo/config.toml` 中为 Darwin 目标配置 `-undefined dynamic_lookup`。
+5. **插件上下文封装 `PluginCtx<'a, P>`（规划中，暂未开发）**：严禁在全局静态变量或 `AppData` 中缓存 `&Lua`（`&Lua` 非 `'static`，会引入 `unsafe`、悬垂指针风险及并发单测问题），应继续显式传递生命周期受限的 `&Lua`。后续若 `tree` / `finder` 等大插件内部透传 `lua` 过于繁琐，可在 `nvim_sdk` 增加零开销泛型 `PluginCtx<'a, P: Plugin>`（包装 `&'a Lua` 与 `PhantomData<P>`，提供 `settings()` / `api()` / `state_ref()` / `state_mut()`）：
+   - 通用场景：插件内使用 `type Ctx<'a> = PluginCtx<'a, XxxPlugin>;`，普通函数接收 `ctx: &Ctx<'_>`（受孤儿规则限制，不可直接 `impl PluginCtx<'_, XxxPlugin>`）。
+   - 方法链场景：大插件可在自身 `lua.rs` 内定义私有 `struct XxxCtx<'a>` 包裹 `lua` 或 `PluginCtx`，将业务方法挂到 `impl XxxCtx<'_>` 上，回调入口统一构造一次即可。
 
 ---
 
