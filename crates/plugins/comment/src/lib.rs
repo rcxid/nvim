@@ -5,10 +5,13 @@ pub mod lua;
 pub use lua::CommentPlugin;
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
 
+/// Canonical identifier used by both `Plugin::NAME` and `PluginSpec::id`.
+pub const PLUGIN_ID: &str = "comment";
+
 /// Returns the settings schema declared by the `comment` plugin.
 pub fn plugin_spec() -> PluginSpec {
     PluginSpec {
-        id: "comment".into(),
+        id: PLUGIN_ID.into(),
         name: "Comment".into(),
         settings: vec![
             SettingItem {

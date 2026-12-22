@@ -5,10 +5,13 @@ pub mod lua;
 pub use lua::SessionPlugin;
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
 
+/// Canonical identifier used by both `Plugin::NAME` and `PluginSpec::id`.
+pub const PLUGIN_ID: &str = "session";
+
 /// Returns the settings schema declared by the `session` plugin.
 pub fn plugin_spec() -> PluginSpec {
     PluginSpec {
-        id: "session".into(),
+        id: PLUGIN_ID.into(),
         name: "Session".into(),
         settings: vec![
             SettingItem {

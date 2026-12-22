@@ -12,6 +12,10 @@ pub trait Plugin {
     fn schema() -> Option<PluginSpec> {
         None
     }
+
+    fn settings(lua: &Lua) -> crate::settings::PluginSettings<'_> {
+        crate::settings::PluginSettings::new(lua, Self::NAME)
+    }
 }
 
 /// Zero-overhead static table entry created from any `Plugin` implementation via `const fn of`.

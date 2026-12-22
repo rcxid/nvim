@@ -294,6 +294,42 @@ pub fn set_value(
     Ok(())
 }
 
+/// Zero-overhead scoped settings handle bound to a single `plugin_id`.
+pub struct PluginSettings<'a> {
+    lua: &'a Lua,
+    plugin_id: &'static str,
+}
+
+impl<'a> PluginSettings<'a> {
+    pub const fn new(lua: &'a Lua, plugin_id: &'static str) -> Self {
+        Self { lua, plugin_id }
+    }
+
+    pub fn get_value(&self, key: &str) -> Option<SettingValue> {
+        get_value(self.lua, self.plugin_id, key)
+    }
+
+    pub fn get_bool(&self, key: &str, default: bool) -> bool {
+        get_bool(self.lua, self.plugin_id, key, default)
+    }
+
+    pub fn get_int(&self, key: &str, default: i64) -> i64 {
+        get_int(self.lua, self.plugin_id, key, default)
+    }
+
+    pub fn get_string(&self, key: &str, default: &str) -> String {
+        get_string(self.lua, self.plugin_id, key, default)
+    }
+
+    pub fn get_string_list(&self, key: &str) -> Vec<String> {
+        get_string_list(self.lua, self.plugin_id, key)
+    }
+
+    pub fn set_value(&self, key: &str, value: SettingValue, save: bool) -> LuaResult<()> {
+        set_value(self.lua, self.plugin_id, key, value, save)
+    }
+}
+
 pub fn detect_conflicts_raw(lua: &Lua) -> Vec<ConflictEntry> {
     let mut seen: HashMap<(String, String), Vec<String>> = HashMap::new();
     for spec in collect_schemas(lua) {

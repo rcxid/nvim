@@ -70,23 +70,20 @@ fn format_size(bytes: u64) -> String {
 }
 
 fn effective_file_types(lua: &Lua) -> Vec<String> {
-    let types: Vec<String> = nvim_sdk::settings::get_string_list(lua, "scratch", "file_types")
+    let settings = ScratchPlugin::settings(lua);
+    let types: Vec<String> = settings
+        .get_string_list("file_types")
         .into_iter()
         .filter(|v| !v.trim().is_empty())
         .collect();
     if !types.is_empty() {
         return types;
     }
-    vec![nvim_sdk::settings::get_string(
-        lua,
-        "scratch",
-        "default_ext",
-        "md",
-    )]
+    vec![settings.get_string("default_ext", "md")]
 }
 
 fn effective_preview_lines(lua: &Lua) -> usize {
-    let n = nvim_sdk::settings::get_int(lua, "scratch", "preview_lines", 200);
+    let n = ScratchPlugin::settings(lua).get_int("preview_lines", 200);
     if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
@@ -99,13 +96,7 @@ fn remember_file_type(lua: &Lua, ext: &str) -> LuaResult<()> {
         return Ok(());
     }
     current.push(ext.to_string());
-    nvim_sdk::settings::set_value(
-        lua,
-        "scratch",
-        "file_types",
-        SettingValue::StringList(current),
-        true,
-    )
+    ScratchPlugin::settings(lua).set_value("file_types", SettingValue::StringList(current), true)
 }
 
 fn ui_is_open(lua: &Lua) -> bool {
@@ -580,7 +571,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
 pub struct ScratchPlugin;
 
 impl Plugin for ScratchPlugin {
-    const NAME: &'static str = "scratch";
+    const NAME: &'static str = crate::PLUGIN_ID;
 
     fn build(lua: &Lua) -> LuaResult<LuaTable> {
         build(lua)

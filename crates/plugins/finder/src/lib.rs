@@ -37,10 +37,13 @@ pub enum PreviewContent {
     Binary,
 }
 
+/// Canonical identifier used by both `Plugin::NAME` and `PluginSpec::id`.
+pub const PLUGIN_ID: &str = "finder";
+
 /// Returns the settings schema declared by the `finder` plugin.
 pub fn plugin_spec() -> PluginSpec {
     PluginSpec {
-        id: "finder".into(),
+        id: PLUGIN_ID.into(),
         name: "Finder".into(),
         settings: vec![
             SettingItem {

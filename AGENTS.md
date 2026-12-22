@@ -65,5 +65,6 @@ nvim_core_types = { workspace = true }
 ## 5. 插件与配置约定
 
 - **Settings 架构**：业务插件通过 `nvim_core_types::settings::PluginSpec` 声明可配置项与默认值；配置文件路径为 `stdpath("data")/nvim_core/settings.toml`，格式为 `[plugins.<plugin_name>]`，仅保存与默认值不同的覆盖项。
+- **Plugin ID 单一数据源**：每个带配置的插件 crate 在 `src/lib.rs` 中定义 `pub const PLUGIN_ID: &str = "...";`，供 `plugin_spec()` 与 `impl Plugin { const NAME: &'static str = crate::PLUGIN_ID; }` 复用；插件内部读写自身配置统一使用 `XxxPlugin::settings(lua)`（返回 `nvim_sdk::settings::PluginSettings<'_>`），禁止硬编码 `plugin_id` 字符串。仅 `settings_ui` 等按 `PluginSpec` 动态读写的通用代码直接调用 `settings::get_value` / `settings::set_value`。
 - **线程安全**：后续引入后台线程时，禁止在子线程直接调用 Lua 或 Neovim API，需通过 `vim.uv.new_async()` 回到主线程执行。
 - **懒加载**：`nvim_core` 顶层导出使用 `__index` 元表对子模块按需初始化。

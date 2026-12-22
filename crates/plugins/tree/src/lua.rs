@@ -54,20 +54,20 @@ fn effective_show_hidden(lua: &Lua, override_val: Option<bool>) -> bool {
     if let Some(v) = override_val {
         return v;
     }
-    nvim_sdk::settings::get_bool(lua, "tree", "show_hidden", false)
+    TreePlugin::settings(lua).get_bool("show_hidden", false)
 }
 
 fn effective_git_status(lua: &Lua) -> bool {
-    nvim_sdk::settings::get_bool(lua, "tree", "git_status", true)
+    TreePlugin::settings(lua).get_bool("git_status", true)
 }
 
 fn effective_width(lua: &Lua) -> i64 {
-    let n = nvim_sdk::settings::get_int(lua, "tree", "width", 30);
+    let n = TreePlugin::settings(lua).get_int("width", 30);
     if n >= 18 { n.min(80) } else { 30 }
 }
 
 fn effective_auto_open(lua: &Lua) -> bool {
-    nvim_sdk::settings::get_bool(lua, "tree", "auto_open", true)
+    TreePlugin::settings(lua).get_bool("auto_open", true)
 }
 
 fn git_hl_group(status: &str) -> Option<&'static str> {
@@ -661,7 +661,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
 pub struct TreePlugin;
 
 impl Plugin for TreePlugin {
-    const NAME: &'static str = "tree";
+    const NAME: &'static str = crate::PLUGIN_ID;
 
     fn build(lua: &Lua) -> LuaResult<LuaTable> {
         build(lua)

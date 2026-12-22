@@ -17,10 +17,13 @@ pub struct TreeNode {
     pub expanded: bool,
 }
 
+/// Canonical identifier used by both `Plugin::NAME` and `PluginSpec::id`.
+pub const PLUGIN_ID: &str = "tree";
+
 /// Returns the settings schema declared by the `tree` plugin.
 pub fn plugin_spec() -> PluginSpec {
     PluginSpec {
-        id: "tree".into(),
+        id: PLUGIN_ID.into(),
         name: "Tree".into(),
         settings: vec![
             SettingItem {

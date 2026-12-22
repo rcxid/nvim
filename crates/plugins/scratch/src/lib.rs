@@ -21,10 +21,13 @@ pub struct ScratchFile {
     pub modified_secs: u64,
 }
 
+/// Canonical identifier used by both `Plugin::NAME` and `PluginSpec::id`.
+pub const PLUGIN_ID: &str = "scratch";
+
 /// Returns the settings schema declared by the `scratch` plugin.
 pub fn plugin_spec() -> PluginSpec {
     PluginSpec {
-        id: "scratch".into(),
+        id: PLUGIN_ID.into(),
         name: "Scratch".into(),
         settings: vec![
             SettingItem {
