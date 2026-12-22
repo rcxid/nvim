@@ -112,29 +112,87 @@ local function diagnostics_part(buf)
   return table.concat(parts, " ") .. "%#StatusLine#"
 end
 
+local function is_editor_win(w)
+  if not vim.api.nvim_win_is_valid(w) then
+    return false
+  end
+  local cfg = vim.api.nvim_win_get_config(w)
+  if cfg and cfg.relative and cfg.relative ~= "" then
+    return false
+  end
+  local b = vim.api.nvim_win_get_buf(w)
+  local bo = vim.bo[b]
+  return bo.buftype ~= "terminal" and bo.filetype ~= "nvim_core_tree"
+end
+
+local function find_editor_win_buf()
+  if _last_file_buf and vim.api.nvim_buf_is_valid(_last_file_buf) then
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_get_buf(w) == _last_file_buf and is_editor_win(w) then
+        return w, _last_file_buf
+      end
+    end
+  end
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if is_editor_win(w) then
+      local b = vim.api.nvim_win_get_buf(w)
+      _last_file_buf = b
+      return w, b
+    end
+  end
+  return nil, nil
+end
+
 local function resolve_display_buf(win, buf)
-  local bo = vim.bo[buf]
-  if bo.buftype ~= "terminal" and bo.filetype ~= "nvim_core_tree" then
+  if is_editor_win(win) then
     _last_file_buf = buf
-    return win, buf
+    return win, buf, false
   end
-  if bo.buftype == "terminal" and _last_file_buf and vim.api.nvim_buf_is_valid(_last_file_buf) then
-    return win, _last_file_buf
+  local ed_win, ed_buf = find_editor_win_buf()
+  if ed_win and ed_buf then
+    return ed_win, ed_buf, true
   end
-  return win, buf
+  if _last_file_buf and vim.api.nvim_buf_is_valid(_last_file_buf) then
+    return win, _last_file_buf, true
+  end
+  return win, buf, vim.bo[buf].buftype == "terminal"
+end
+
+local function cursor_part(win, buf)
+  local row, col = 1, 0
+  if win and vim.api.nvim_win_is_valid(win) then
+    local pos = vim.api.nvim_win_get_cursor(win)
+    row, col = pos[1], pos[2]
+  end
+  local total = math.max(1, vim.api.nvim_buf_line_count(buf))
+  local pct = math.floor(row * 100 / total)
+  return string.format("%d:%d  %d%%%% ", row, col + 1, pct)
+end
+
+local function tree_offset_prefix()
+  local ok, core = pcall(require, "nvim_core")
+  if not ok or not core.tree or not core.tree.width then
+    return ""
+  end
+  local w = core.tree.width()
+  if w <= 0 then
+    return ""
+  end
+  return string.rep(" ", w) .. "%#WinSeparator#│%#StatusLine#"
 end
 
 function M.render()
-  local win, raw_buf = active_win_buf()
-  local _, buf = resolve_display_buf(win, raw_buf)
+  local raw_win, raw_buf = active_win_buf()
+  local win, buf, from_fallback = resolve_display_buf(raw_win, raw_buf)
   local ft = vim.bo[buf].filetype
 
   if ft == "nvim_core_tree" then
-    local hl = win == vim.api.nvim_get_current_win() and "%#StatusLine#" or "%#StatusLineNC#"
+    local hl = raw_win == vim.api.nvim_get_current_win() and "%#StatusLine#" or "%#StatusLineNC#"
     return hl .. " [Tree] %="
   end
 
-  local left = { " " .. mode_label() }
+  local mode = from_fallback and "NORMAL" or mode_label()
+  local left = { " " .. mode }
   if _cached_branch then
     table.insert(left, escape_statusline(_cached_branch))
   end
@@ -148,9 +206,9 @@ function M.render()
   if ft ~= "" then
     table.insert(right, escape_statusline(ft))
   end
-  table.insert(right, "%l:%c  %p%% ")
+  table.insert(right, from_fallback and cursor_part(win, buf) or "%l:%c  %p%% ")
 
-  return table.concat(left, " │ ") .. "%=" .. table.concat(right, " │ ")
+  return tree_offset_prefix() .. table.concat(left, " │ ") .. "%=" .. table.concat(right, " │ ")
 end
 
 function M.setup()
@@ -168,6 +226,13 @@ function M.setup()
     group = group,
     callback = function()
       M.refresh_branch()
+    end,
+  })
+
+  vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter", "TermOpen" }, {
+    group = group,
+    callback = function()
+      vim.cmd("redrawstatus")
     end,
   })
 
