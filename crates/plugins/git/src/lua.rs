@@ -1,4 +1,5 @@
 use mlua::prelude::*;
+use nvim_sdk::plugin::Plugin;
 
 pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
@@ -18,4 +19,14 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         lua.create_function(|_, dir: String| Ok(crate::current_branch(&dir)))?,
     )?;
     Ok(tbl)
+}
+
+pub struct GitPlugin;
+
+impl Plugin for GitPlugin {
+    const NAME: &'static str = "git";
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        build(lua)
+    }
 }

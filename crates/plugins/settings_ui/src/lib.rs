@@ -3,7 +3,7 @@
 use anyhow::Context;
 use mlua::prelude::*;
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
-use nvim_sdk::nvim;
+use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::split_float;
 
 #[derive(Clone)]
@@ -624,4 +624,14 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         })?,
     )?;
     Ok(tbl)
+}
+
+pub struct SettingsUiPlugin;
+
+impl Plugin for SettingsUiPlugin {
+    const NAME: &'static str = "settings_ui";
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        build(lua)
+    }
 }

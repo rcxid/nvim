@@ -9,7 +9,7 @@ use std::{collections::HashMap, fs, path::Path};
 use mlua::prelude::*;
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
 
-use crate::nvim;
+use crate::{nvim, plugin::Plugin};
 
 #[derive(Debug, Clone)]
 pub struct ConflictEntry {
@@ -466,4 +466,14 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
 
     Ok(tbl)
+}
+
+pub struct SettingsPlugin;
+
+impl Plugin for SettingsPlugin {
+    const NAME: &'static str = "settings";
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        build(lua)
+    }
 }

@@ -213,6 +213,8 @@ name = "nvim_git"
 version = "0.1.0"
 dependencies = [
  "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
 ]
 
 [[package]]

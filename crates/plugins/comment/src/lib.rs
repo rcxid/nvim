@@ -2,6 +2,7 @@
 
 pub mod lua;
 
+pub use lua::CommentPlugin;
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
 
 /// Returns the settings schema declared by the `comment` plugin.

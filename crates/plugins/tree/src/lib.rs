@@ -4,6 +4,7 @@ pub mod lua;
 
 use std::{collections::HashSet, fs, path::Path};
 
+pub use lua::TreePlugin;
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
 
 /// A flattened node in the rendered project tree.

@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use mlua::prelude::*;
-use nvim_sdk::nvim;
+use nvim_sdk::{nvim, plugin::Plugin};
 
 const DEFAULT_WINHIGHLIGHT: &str = "NormalFloat:Normal,FloatBorder:Normal,FloatTitle:Title";
 
@@ -272,4 +272,14 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
     tbl.set("open", lua.create_function(open)?)?;
     Ok(tbl)
+}
+
+pub struct SplitFloatPlugin;
+
+impl Plugin for SplitFloatPlugin {
+    const NAME: &'static str = "split_float";
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        build(lua)
+    }
 }

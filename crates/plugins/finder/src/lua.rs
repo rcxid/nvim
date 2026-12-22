@@ -4,7 +4,8 @@ use std::path::Path;
 
 use anyhow::Context;
 use mlua::prelude::*;
-use nvim_sdk::nvim;
+use nvim_core_types::settings::PluginSpec;
+use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::split_float;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -703,4 +704,18 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
 
     Ok(tbl)
+}
+
+pub struct FinderPlugin;
+
+impl Plugin for FinderPlugin {
+    const NAME: &'static str = "finder";
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        build(lua)
+    }
+
+    fn schema() -> Option<PluginSpec> {
+        Some(crate::plugin_spec())
+    }
 }

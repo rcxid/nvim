@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use lua::FinderPlugin;
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
 
 const IGNORED_DIRS: &[&str] = &[".git", "target", "node_modules"];

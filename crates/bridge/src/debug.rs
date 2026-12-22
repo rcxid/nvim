@@ -1,4 +1,5 @@
 use mlua::prelude::*;
+use nvim_sdk::plugin::Plugin;
 
 const KIB: f64 = 1024.0;
 const MIB: f64 = 1024.0 * KIB;
@@ -36,4 +37,14 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         })?,
     )?;
     Ok(tbl)
+}
+
+pub struct DebugPlugin;
+
+impl Plugin for DebugPlugin {
+    const NAME: &'static str = "debug";
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        build(lua)
+    }
 }

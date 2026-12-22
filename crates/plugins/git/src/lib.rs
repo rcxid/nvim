@@ -9,6 +9,8 @@ use std::{
     process::Command,
 };
 
+pub use lua::GitPlugin;
+
 /// Normalized single-character Git status for files and propagated directories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitStatus {

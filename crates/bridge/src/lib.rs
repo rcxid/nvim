@@ -2,71 +2,26 @@ mod debug;
 
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
-
-struct ModuleEntry {
-    name: &'static str,
-    build: fn(&Lua) -> LuaResult<LuaTable>,
-    schema: Option<fn() -> PluginSpec>,
-}
+use nvim_sdk::plugin::ModuleEntry;
 
 const MODULES: &[ModuleEntry] = &[
-    ModuleEntry {
-        name: "comment",
-        build: nvim_comment::lua::build,
-        schema: Some(nvim_comment::plugin_spec),
-    },
-    ModuleEntry {
-        name: "debug",
-        build: debug::build,
-        schema: None,
-    },
-    ModuleEntry {
-        name: "finder",
-        build: nvim_finder::lua::build,
-        schema: Some(nvim_finder::plugin_spec),
-    },
-    ModuleEntry {
-        name: "git",
-        build: nvim_git::lua::build,
-        schema: None,
-    },
-    ModuleEntry {
-        name: "scratch",
-        build: nvim_scratch::lua::build,
-        schema: Some(nvim_scratch::plugin_spec),
-    },
-    ModuleEntry {
-        name: "session",
-        build: nvim_session::lua::build,
-        schema: Some(nvim_session::plugin_spec),
-    },
-    ModuleEntry {
-        name: "settings",
-        build: nvim_sdk::settings::build,
-        schema: None,
-    },
-    ModuleEntry {
-        name: "settings_ui",
-        build: nvim_settings_ui::build,
-        schema: None,
-    },
-    ModuleEntry {
-        name: "split_float",
-        build: nvim_ui::split_float::build,
-        schema: None,
-    },
-    ModuleEntry {
-        name: "tree",
-        build: nvim_tree::lua::build,
-        schema: Some(nvim_tree::plugin_spec),
-    },
+    ModuleEntry::of::<nvim_comment::CommentPlugin>(),
+    ModuleEntry::of::<debug::DebugPlugin>(),
+    ModuleEntry::of::<nvim_finder::FinderPlugin>(),
+    ModuleEntry::of::<nvim_git::GitPlugin>(),
+    ModuleEntry::of::<nvim_scratch::ScratchPlugin>(),
+    ModuleEntry::of::<nvim_session::SessionPlugin>(),
+    ModuleEntry::of::<nvim_sdk::settings::SettingsPlugin>(),
+    ModuleEntry::of::<nvim_settings_ui::SettingsUiPlugin>(),
+    ModuleEntry::of::<nvim_ui::split_float::SplitFloatPlugin>(),
+    ModuleEntry::of::<nvim_tree::TreePlugin>(),
 ];
 
 #[mlua::lua_module]
 fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
     let schemas: Vec<PluginSpec> = MODULES
         .iter()
-        .filter_map(|entry| entry.schema.map(|f| f()))
+        .filter_map(|entry| (entry.schema)())
         .collect();
     nvim_sdk::settings::register_schemas(lua, schemas)?;
 

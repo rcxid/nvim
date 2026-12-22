@@ -2,4 +2,5 @@
 //! `AppData` state helpers, and the schema-driven `settings` store.
 
 pub mod nvim;
+pub mod plugin;
 pub mod settings;

@@ -1,5 +1,6 @@
 use mlua::prelude::*;
-use nvim_sdk::nvim;
+use nvim_core_types::settings::PluginSpec;
+use nvim_sdk::{nvim, plugin::Plugin};
 
 fn effective_pad_space(lua: &Lua) -> bool {
     nvim_sdk::settings::get_bool(lua, "comment", "pad_space", true)
@@ -67,4 +68,18 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         })?,
     )?;
     Ok(tbl)
+}
+
+pub struct CommentPlugin;
+
+impl Plugin for CommentPlugin {
+    const NAME: &'static str = "comment";
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        build(lua)
+    }
+
+    fn schema() -> Option<PluginSpec> {
+        Some(crate::plugin_spec())
+    }
 }
