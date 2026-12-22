@@ -1,17 +1,21 @@
-//! Fuzzy file finder & live grep UI implemented in Rust via `crate::nvim::NvimApi`.
+//! Fuzzy file finder & live grep UI built with `nvim_ui` layout and components.
 
 use std::path::Path;
 
-use anyhow::Context;
 use mlua::prelude::*;
 use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::{
-    renderer::{PaneView, apply_pane_view},
-    split_float,
+    components::{Input, InputOpts, Menu, MenuOpts, Preview, PreviewOpts},
+    layout::{Layout, Size, WinRect},
+    renderer::PaneView,
 };
 
 use crate::FinderPlugin;
+
+const PANE_INPUT: &str = "input";
+const PANE_LIST: &str = "list";
+const PANE_PREVIEW: &str = "preview";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FinderMode {
@@ -28,8 +32,10 @@ struct ResultItem {
 }
 
 struct FinderState {
-    ui: Option<LuaTable>,
-    prompt_win: Option<i64>,
+    input: Option<Input>,
+    menu: Option<Menu>,
+    preview: Option<Preview>,
+    augroup: Option<i64>,
     root: Option<String>,
     mode: FinderMode,
     all_files: Vec<String>,
@@ -41,8 +47,10 @@ struct FinderState {
 impl Default for FinderState {
     fn default() -> Self {
         Self {
-            ui: None,
-            prompt_win: None,
+            input: None,
+            menu: None,
+            preview: None,
+            augroup: None,
             root: None,
             mode: FinderMode::Files,
             all_files: Vec::new(),
@@ -71,17 +79,40 @@ fn effective_preview_lines(lua: &Lua) -> usize {
     if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
+fn finder_layout() -> Layout {
+    Layout::vertical(2).pane(PANE_INPUT, Size::Fixed(1)).split(
+        Size::Fill,
+        Layout::horizontal(2)
+            .pane(PANE_LIST, Size::Percent(0.45))
+            .pane(PANE_PREVIEW, Size::Fill),
+    )
+}
+
+fn compute_area(lua: &Lua) -> LuaResult<WinRect> {
+    let api = nvim::api(lua)?;
+    let ui_w = api.get_global_int(lua, "columns")?;
+    let lines = api.get_global_int(lua, "lines")?;
+    let cmdheight = api.get_global_int(lua, "cmdheight")?;
+    let ui_h = (lines - cmdheight - 1).max(10);
+    let area = WinRect::centered(ui_w, ui_h, 0.8, 0.72);
+    // Leave room for rounded borders around the outer panes.
+    Ok(WinRect {
+        row: area.row,
+        col: area.col,
+        width: area.width.max(40),
+        height: area.height.max(10),
+    })
+}
+
 fn ui_is_open(lua: &Lua) -> bool {
     let Ok(st) = nvim::state_ref::<FinderState>(lua) else {
         return false;
     };
-    let Some(ui) = st.ui.clone() else {
+    let Some(menu) = st.menu.clone() else {
         return false;
     };
     drop(st);
-    ui.get::<LuaFunction>("is_open")
-        .and_then(|f| f.call::<bool>(()))
-        .unwrap_or(false)
+    menu.popup().is_valid(lua).unwrap_or(false)
 }
 
 fn render_preview(lua: &Lua) -> LuaResult<()> {
@@ -89,27 +120,18 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
         return Ok(());
     }
 
-    let (ui, mode, root, selected_item) = {
+    let (preview, mode, root, selected_item) = {
         let st = nvim::state_ref::<FinderState>(lua)?;
+        let Some(preview) = st.preview.clone() else {
+            return Ok(());
+        };
         let item = st
             .selected
             .checked_sub(1)
             .and_then(|idx| st.matches.get(idx))
             .cloned();
-        (
-            st.ui
-                .clone()
-                .context("finder UI is not open")
-                .map_err(nvim::to_lua_err)?,
-            st.mode,
-            st.root.clone().unwrap_or_default(),
-            item,
-        )
+        (preview, st.mode, st.root.clone().unwrap_or_default(), item)
     };
-
-    let right_buf: i64 = ui.get("right_buf")?;
-    let right_win: i64 = ui.get("right_win")?;
-    let ns: i64 = ui.get("ns")?;
 
     let Some(match_item) = selected_item else {
         let msg = if mode == FinderMode::Grep {
@@ -117,8 +139,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
         } else {
             "No matching files."
         };
-        let view = PaneView::from_lines(vec![StyledLine::styled(msg, "Comment")]).with_filetype("");
-        return apply_pane_view(lua, right_buf, None, ns, &view);
+        return preview.set_message(lua, msg, "Comment");
     };
 
     let abs_path = Path::new(&root)
@@ -149,22 +170,14 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
                 })
                 .collect();
             let view = PaneView::from_lines(err_lines).with_filetype("");
-            apply_pane_view(lua, right_buf, None, ns, &view)
+            preview.set_view(lua, &view)
         }
         Ok(crate::PreviewContent::Binary) => {
-            let view = PaneView::from_lines(vec![StyledLine::styled(
-                "(binary file - preview skipped)",
-                "Comment",
-            )])
-            .with_filetype("");
-            apply_pane_view(lua, right_buf, None, ns, &view)
+            preview.set_message(lua, "(binary file - preview skipped)", "Comment")
         }
         Ok(crate::PreviewContent::Text(lines)) => {
             if lines.is_empty() {
-                let view =
-                    PaneView::from_lines(vec![StyledLine::styled("(empty file)", "Comment")])
-                        .with_filetype("");
-                return apply_pane_view(lua, right_buf, None, ns, &view);
+                return preview.set_message(lua, "(empty file)", "Comment");
             }
 
             let match_line = (mode == FinderMode::Grep)
@@ -189,19 +202,9 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
             if let Some(l) = match_line {
                 view = view.with_cursor_row(l);
             }
-            apply_pane_view(lua, right_buf, Some(right_win), ns, &view)?;
-
-            if match_line.is_some() {
-                let vim: LuaTable = lua.globals().get("vim")?;
-                let api_tbl: LuaTable = vim.get("api")?;
-                let win_call: LuaFunction = api_tbl.get("nvim_win_call")?;
-                let _ = win_call.call::<()>((
-                    right_win,
-                    lua.create_function(|lua, ()| {
-                        let _ = nvim::api(lua)?.cmd("normal! zz");
-                        Ok(())
-                    })?,
-                ));
+            preview.set_view(lua, &view)?;
+            if let Some(l) = match_line {
+                preview.scroll_to_center(lua, l)?;
             }
             Ok(())
         }
@@ -213,21 +216,13 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
         return Ok(());
     }
 
-    let (ui, mode, matches, selected) = {
+    let (menu, mode, matches, selected) = {
         let st = nvim::state_ref::<FinderState>(lua)?;
-        (
-            st.ui
-                .clone()
-                .context("finder UI is not open")
-                .map_err(nvim::to_lua_err)?,
-            st.mode,
-            st.matches.clone(),
-            st.selected,
-        )
+        let Some(menu) = st.menu.clone() else {
+            return Ok(());
+        };
+        (menu, st.mode, st.matches.clone(), st.selected)
     };
-    let left_buf: i64 = ui.get("left_buf")?;
-    let left_win: i64 = ui.get("left_win")?;
-    let ns: i64 = ui.get("ns")?;
 
     if matches.is_empty() {
         let msg = if mode == FinderMode::Grep {
@@ -235,8 +230,7 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
         } else {
             "(no matches)"
         };
-        let view = PaneView::from_lines(vec![StyledLine::styled(msg, "Comment")]);
-        apply_pane_view(lua, left_buf, None, ns, &view)?;
+        menu.set_items(lua, vec![StyledLine::styled(msg, "Comment")], None)?;
         nvim::state_mut::<FinderState>(lua)?.selected = 1;
         return render_preview(lua);
     }
@@ -272,9 +266,7 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
 
     let clamped = selected.clamp(1, matches.len());
     nvim::state_mut::<FinderState>(lua)?.selected = clamped;
-
-    let view = PaneView::from_lines(lines).with_cursor_row(clamped);
-    apply_pane_view(lua, left_buf, Some(left_win), ns, &view)?;
+    menu.set_items(lua, lines, Some(clamped))?;
     render_preview(lua)
 }
 
@@ -326,70 +318,53 @@ fn move_inner(lua: &Lua, delta: isize) -> LuaResult<()> {
     if !ui_is_open(lua) {
         return Ok(());
     }
-    let (ui, next) = {
-        let mut st = nvim::state_mut::<FinderState>(lua)?;
-        let len = st.matches.len();
-        if len == 0 {
+    let (menu, len) = {
+        let st = nvim::state_ref::<FinderState>(lua)?;
+        let Some(menu) = st.menu.clone() else {
             return Ok(());
-        }
-        let next = if delta >= 0 {
-            let step = delta.unsigned_abs() % len;
-            let current = st.selected.clamp(1, len);
-            if current + step > len {
-                current + step - len
-            } else {
-                current + step
-            }
-        } else {
-            let step = delta.unsigned_abs() % len;
-            let current = st.selected.clamp(1, len);
-            if current <= step {
-                current + len - step
-            } else {
-                current - step
-            }
         };
-        st.selected = next;
-        (
-            st.ui
-                .clone()
-                .context("finder UI is not open")
-                .map_err(nvim::to_lua_err)?,
-            // safe: `next` is guaranteed in `1..=matches.len()`, which fits well within i64.
-            next as i64,
-        )
+        (menu, st.matches.len())
     };
+    if len == 0 {
+        return Ok(());
+    }
 
-    let left_win: i64 = ui.get("left_win")?;
-    nvim::api(lua)?.win_set_cursor(lua, left_win, next, 0)?;
+    let next = menu.move_cursor(lua, delta, len)?;
+    nvim::state_mut::<FinderState>(lua)?.selected = next;
     render_preview(lua)
 }
 
 fn close_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
-    let (prompt_win, ui_opt) = {
+    let (input, menu, preview, augroup) = {
         let mut st = nvim::state_mut::<FinderState>(lua)?;
         if st.closing {
             return Ok(());
         }
         st.closing = true;
-        (st.prompt_win.take(), st.ui.take())
+        (
+            st.input.take(),
+            st.menu.take(),
+            st.preview.take(),
+            st.augroup.take(),
+        )
     };
 
-    {
-        let api = nvim::api(lua)?;
-        let _ = api.cmd("stopinsert");
-        if let Some(pw) = prompt_win {
-            if api.win_is_valid(pw).unwrap_or(false) {
-                let _ = api.win_close(pw, true);
-            }
-        }
+    let api = nvim::api(lua)?;
+    let _ = api.cmd("stopinsert");
+    if let Some(group) = augroup {
+        let _ = api.del_augroup_by_id(group);
     }
+    drop(api);
 
-    if let Some(ui) = ui_opt {
-        if let Ok(close_fn) = ui.get::<LuaFunction>("close") {
-            let _ = close_fn.call::<()>(());
-        }
+    if let Some(input) = input {
+        input.close(lua)?;
+    }
+    if let Some(preview) = preview {
+        preview.close(lua)?;
+    }
+    if let Some(menu) = menu {
+        menu.close(lua)?;
     }
 
     let mut st = nvim::state_mut::<FinderState>(lua)?;
@@ -421,124 +396,6 @@ fn open_selected_inner(lua: &Lua) -> LuaResult<()> {
     nvim::api(lua)?.open_in_editor(lua, &abs_path, line, col)
 }
 
-fn open_prompt_above_left(lua: &Lua, left_win: i64, title: &str) -> LuaResult<()> {
-    let api = nvim::api(lua)?;
-    let left_cfg = api.win_get_config(left_win)?;
-    let row: i64 = left_cfg.get("row")?;
-    let col: i64 = left_cfg.get("col")?;
-    let width: i64 = left_cfg.get("width")?;
-
-    let pbuf = api.create_buf(false, true)?;
-    api.set_buf_option(lua, pbuf, "buftype", "nofile")?;
-    api.set_buf_option(lua, pbuf, "bufhidden", "wipe")?;
-    api.set_buf_option(lua, pbuf, "swapfile", false)?;
-
-    let pcfg = lua.create_table_with_capacity(0, 9)?;
-    pcfg.set("relative", "editor")?;
-    pcfg.set("row", (row - 3).max(0))?;
-    pcfg.set("col", col)?;
-    pcfg.set("width", width)?;
-    pcfg.set("height", 1)?;
-    pcfg.set("style", "minimal")?;
-    pcfg.set("border", "rounded")?;
-    pcfg.set("title", format!(" {title} "))?;
-    pcfg.set("title_pos", "left")?;
-
-    let pwin = api.open_win(pbuf, true, &pcfg)?;
-    api.set_win_option(
-        lua,
-        pwin,
-        "winhighlight",
-        "NormalFloat:Normal,FloatBorder:Normal,FloatTitle:Title",
-    )?;
-
-    nvim::state_mut::<FinderState>(lua)?.prompt_win = Some(pwin);
-
-    let map_opts = lua.create_table_with_capacity(0, 3)?;
-    map_opts.set("buffer", pbuf)?;
-    map_opts.set("nowait", true)?;
-    map_opts.set("silent", true)?;
-
-    for mode in ["i", "n"] {
-        api.keymap_set(
-            mode,
-            "<CR>",
-            lua.create_function(|lua, ()| open_selected_inner(lua))?,
-            &map_opts,
-        )?;
-        api.keymap_set(
-            mode,
-            "<Esc>",
-            lua.create_function(|lua, ()| close_inner(lua))?,
-            &map_opts,
-        )?;
-        api.keymap_set(
-            mode,
-            "<C-c>",
-            lua.create_function(|lua, ()| close_inner(lua))?,
-            &map_opts,
-        )?;
-        api.keymap_set(
-            mode,
-            "<C-n>",
-            lua.create_function(|lua, ()| move_inner(lua, 1))?,
-            &map_opts,
-        )?;
-        api.keymap_set(
-            mode,
-            "<C-p>",
-            lua.create_function(|lua, ()| move_inner(lua, -1))?,
-            &map_opts,
-        )?;
-        api.keymap_set(
-            mode,
-            "<Down>",
-            lua.create_function(|lua, ()| move_inner(lua, 1))?,
-            &map_opts,
-        )?;
-        api.keymap_set(
-            mode,
-            "<Up>",
-            lua.create_function(|lua, ()| move_inner(lua, -1))?,
-            &map_opts,
-        )?;
-    }
-
-    let augroup = api.create_augroup(lua, &format!("NvimCoreFinder_{pbuf}"), true)?;
-    let events = lua.create_sequence_from(["TextChanged", "TextChangedI"])?;
-    let text_opts = lua.create_table_with_capacity(0, 3)?;
-    text_opts.set("group", augroup)?;
-    text_opts.set("buffer", pbuf)?;
-    text_opts.set(
-        "callback",
-        lua.create_function(move |lua, ()| {
-            let lines = nvim::api(lua)?.buf_get_lines(pbuf, 0, 1, false)?;
-            let query = lines.first().map(String::as_str).unwrap_or("");
-            set_query_inner(lua, query)
-        })?,
-    )?;
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let api_tbl: LuaTable = vim.get("api")?;
-    let create_autocmd: LuaFunction = api_tbl.get("nvim_create_autocmd")?;
-    create_autocmd.call::<i64>((events, text_opts))?;
-
-    let close_opts = lua.create_table_with_capacity(0, 3)?;
-    close_opts.set("group", augroup)?;
-    close_opts.set("buffer", pbuf)?;
-    close_opts.set(
-        "callback",
-        lua.create_function(move |lua, ev: LuaTable| {
-            let matched: Option<String> = ev.get("match")?;
-            if matched.and_then(|s| s.parse::<i64>().ok()) == Some(pwin) {
-                close_inner(lua)?;
-            }
-            Ok(())
-        })?,
-    )?;
-    api.create_autocmd("WinClosed", &close_opts)?;
-    Ok(())
-}
-
 fn open_mode(lua: &Lua, mode: FinderMode, title: &str, root_arg: Option<String>) -> LuaResult<()> {
     if ui_is_open(lua) {
         return close_inner(lua);
@@ -553,50 +410,143 @@ fn open_mode(lua: &Lua, mode: FinderMode, title: &str, root_arg: Option<String>)
         FinderPlugin::settings(lua).get(crate::keys::SHOW_HIDDEN),
     );
 
-    let sf_opts = lua.create_table_with_capacity(0, 5)?;
-    sf_opts.set("left_title", "Results")?;
-    sf_opts.set("right_title", "Preview")?;
-    sf_opts.set("left_ratio", 0.45)?;
-    sf_opts.set("height_ratio", 0.65)?;
-    sf_opts.set(
-        "on_close",
-        lua.create_function(|lua, ()| {
-            let is_closing = nvim::state_ref::<FinderState>(lua)?.closing;
-            if !is_closing {
-                close_inner(lua)?;
+    let area = compute_area(lua)?;
+    let layout = finder_layout();
+    let rects = layout.compute(area);
+    let input_rect = rects.get(PANE_INPUT).copied().unwrap_or(area);
+    let list_rect = rects.get(PANE_LIST).copied().unwrap_or(area);
+    let preview_rect = rects.get(PANE_PREVIEW).copied().unwrap_or(area);
+
+    let menu = Menu::open(
+        lua,
+        list_rect,
+        MenuOpts::default().with_title("Results").focus(false),
+    )?;
+    let preview = Preview::open(
+        lua,
+        preview_rect,
+        PreviewOpts::default().with_title("Preview"),
+    )?;
+    let input = Input::open(
+        lua,
+        input_rect,
+        InputOpts::default()
+            .with_title(title)
+            .with_prompt("> ")
+            .start_insert(true),
+    )?;
+
+    let input_win = input.popup().win;
+    let list_win = menu.popup().win;
+    let preview_win = preview.popup().win;
+
+    let api = nvim::api(lua)?;
+    let augroup =
+        api.create_augroup(lua, &format!("NvimCoreFinder_{}", input.popup().buf), true)?;
+    drop(api);
+
+    input.on_change(
+        lua,
+        augroup,
+        lua.create_function(|lua, query: String| set_query_inner(lua, &query))?,
+    )?;
+    input.on_submit(
+        lua,
+        lua.create_function(|lua, _query: String| open_selected_inner(lua))?,
+    )?;
+    input.on_cancel(lua, lua.create_function(|lua, ()| close_inner(lua))?)?;
+
+    for mode_key in ["i", "n"] {
+        input.popup().bind_keymap(
+            lua,
+            mode_key,
+            "<C-c>",
+            lua.create_function(|lua, ()| close_inner(lua))?,
+        )?;
+        input.popup().bind_keymap(
+            lua,
+            mode_key,
+            "<C-n>",
+            lua.create_function(|lua, ()| move_inner(lua, 1))?,
+        )?;
+        input.popup().bind_keymap(
+            lua,
+            mode_key,
+            "<C-p>",
+            lua.create_function(|lua, ()| move_inner(lua, -1))?,
+        )?;
+        input.popup().bind_keymap(
+            lua,
+            mode_key,
+            "<Down>",
+            lua.create_function(|lua, ()| move_inner(lua, 1))?,
+        )?;
+        input.popup().bind_keymap(
+            lua,
+            mode_key,
+            "<Up>",
+            lua.create_function(|lua, ()| move_inner(lua, -1))?,
+        )?;
+    }
+
+    let resize_input = input.clone();
+    let resize_menu = menu.clone();
+    let resize_preview = preview.clone();
+    let resize_layout = layout;
+    let resize_opts = lua.create_table_with_capacity(0, 2)?;
+    resize_opts.set("group", augroup)?;
+    resize_opts.set(
+        "callback",
+        lua.create_function(move |lua, ()| {
+            if !ui_is_open(lua) {
+                return Ok(());
+            }
+            let next_area = compute_area(lua)?;
+            let next_rects = resize_layout.compute(next_area);
+            if let Some(r) = next_rects.get(PANE_INPUT) {
+                resize_input.set_rect(lua, *r)?;
+            }
+            if let Some(r) = next_rects.get(PANE_LIST) {
+                resize_menu.set_rect(lua, *r)?;
+            }
+            if let Some(r) = next_rects.get(PANE_PREVIEW) {
+                resize_preview.set_rect(lua, *r)?;
             }
             Ok(())
         })?,
     )?;
+    nvim::api(lua)?.create_autocmd("VimResized", &resize_opts)?;
 
-    let ui = split_float::open(lua, Some(sf_opts))?;
-    let left_win: i64 = ui.get("left_win")?;
-    let right_win: i64 = ui.get("right_win")?;
-
-    {
-        let api = nvim::api(lua)?;
-        for win in [left_win, right_win] {
-            let cfg = api.win_get_config(win)?;
-            let row: i64 = cfg.get("row")?;
-            cfg.set("row", row + 2)?;
-            api.win_set_config(win, &cfg)?;
-        }
-    }
+    let close_opts = lua.create_table_with_capacity(0, 2)?;
+    close_opts.set("group", augroup)?;
+    close_opts.set(
+        "callback",
+        lua.create_function(move |lua, ev: LuaTable| {
+            let matched: Option<String> = ev.get("match")?;
+            if let Some(win_id) = matched.and_then(|s| s.parse::<i64>().ok()) {
+                if win_id == input_win || win_id == list_win || win_id == preview_win {
+                    close_inner(lua)?;
+                }
+            }
+            Ok(())
+        })?,
+    )?;
+    nvim::api(lua)?.create_autocmd("WinClosed", &close_opts)?;
 
     {
         let mut st = nvim::state_mut::<FinderState>(lua)?;
         st.mode = mode;
         st.root = Some(root);
         st.all_files = all_files;
-        st.ui = Some(ui);
+        st.input = Some(input);
+        st.menu = Some(menu);
+        st.preview = Some(preview);
+        st.augroup = Some(augroup);
         st.matches.clear();
         st.selected = 1;
     }
 
-    open_prompt_above_left(lua, left_win, title)?;
-    set_query_inner(lua, "")?;
-    let _ = nvim::api(lua)?.cmd("startinsert");
-    Ok(())
+    set_query_inner(lua, "")
 }
 
 pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
