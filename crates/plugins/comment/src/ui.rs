@@ -1,6 +1,7 @@
 use mlua::prelude::*;
-use nvim_core_types::settings::PluginSpec;
 use nvim_sdk::{nvim, plugin::Plugin};
+
+use crate::CommentPlugin;
 
 fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {
     let api = nvim::api(lua)?;
@@ -64,18 +65,4 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         })?,
     )?;
     Ok(tbl)
-}
-
-pub struct CommentPlugin;
-
-impl Plugin for CommentPlugin {
-    const NAME: &'static str = crate::PLUGIN_ID;
-
-    fn build(lua: &Lua) -> LuaResult<LuaTable> {
-        build(lua)
-    }
-
-    fn schema() -> Option<PluginSpec> {
-        Some(crate::plugin_spec())
-    }
 }
