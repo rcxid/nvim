@@ -51,7 +51,7 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Keymap {
                     modes: vec!["n".into()],
                 },
-                default: SettingValue::StringList(vec!["<leader>t".into()]),
+                default: SettingValue::StringList(vec!["<leader>tt".into()]),
             },
             SettingItem {
                 key: keys::TOGGLE_FLOAT.key.into(),
