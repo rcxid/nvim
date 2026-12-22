@@ -1,4 +1,4 @@
-//! Reusable modal real-time keymap capture dialog (`KeymapCapture`) built on [`Popup`].
+//! Reusable modal multi-binding real-time keymap editor (`KeymapCapture`) built on [`Popup`].
 
 use std::{
     cell::{Cell, RefCell},
@@ -15,7 +15,8 @@ use crate::{
     renderer::PaneView,
 };
 
-const FOOTER_HINT: &str = " <CR> save  <BS> clear  <Esc> cancel";
+const LIST_FOOTER: &str = " a add  r replace  d del  c clear  <CR> save  q esc";
+const CAPTURE_FOOTER: &str = " <CR> apply  <BS> clear  <Esc> back";
 
 /// Configuration options for opening a [`KeymapCapture`] dialog.
 #[derive(Debug, Clone)]
@@ -53,26 +54,26 @@ pub struct KeymapCapture {
     popup: Popup,
 }
 
-fn format_keys(keys: &[String]) -> String {
-    if keys.is_empty() {
-        "(unbound)".to_string()
-    } else {
-        keys.join("")
-    }
+enum CaptureTarget {
+    Add,
+    Replace(usize),
 }
 
-fn compute_rect(lua: &Lua, title: &str) -> LuaResult<WinRect> {
+fn compute_rect(lua: &Lua, title: &str, body_lines: usize) -> LuaResult<WinRect> {
     let vp = viewport_rect(lua)?;
-    let content_w = FOOTER_HINT
+    let content_w = LIST_FOOTER
         .chars()
         .count()
+        .max(CAPTURE_FOOTER.chars().count())
         .max(title.chars().count() + 6)
-        .max(42)
+        .max(52)
         + 2;
-    let max_w = usize::try_from((vp.width - 4).max(36)).unwrap_or(64);
+    let max_w = usize::try_from((vp.width - 4).max(36)).unwrap_or(68);
     // safe: clamped to `36..=max_w` where `max_w <= vp.width`.
     let width = content_w.clamp(36, max_w) as i64;
-    let height = 4;
+    let max_h = usize::try_from((vp.height - 4).max(5)).unwrap_or(16);
+    // safe: clamped to `4..=max_h` where `max_h <= vp.height`.
+    let height = (body_lines + 2).clamp(4, max_h) as i64;
     Ok(WinRect {
         row: ((vp.height - height) / 2).max(0),
         col: ((vp.width - width) / 2).max(0),
@@ -81,29 +82,67 @@ fn compute_rect(lua: &Lua, title: &str) -> LuaResult<WinRect> {
     })
 }
 
+fn render_list(
+    lua: &Lua,
+    popup: &Popup,
+    title: &str,
+    bindings: &[String],
+    cursor: usize,
+) -> LuaResult<()> {
+    let mut lines = Vec::with_capacity(bindings.len().max(1) + 2);
+    if bindings.is_empty() {
+        lines.push(StyledLine::styled(
+            "  (unbound - press a to add)",
+            "Comment",
+        ));
+    } else {
+        let active = cursor.min(bindings.len() - 1);
+        for (idx, binding) in bindings.iter().enumerate() {
+            let is_active = idx == active;
+            let marker = if is_active { " ▸ " } else { "   " };
+            let hl = if is_active { "Title" } else { "Normal" };
+            lines.push(
+                StyledLine::styled(format!("{marker}{}. ", idx + 1), "Comment")
+                    .push_styled(binding.clone(), hl),
+            );
+        }
+    }
+    let body_count = lines.len();
+    lines.push(StyledLine::empty());
+    lines.push(StyledLine::styled(LIST_FOOTER, "Comment"));
+
+    let rect = compute_rect(lua, title, body_count)?;
+    popup.set_rect(lua, rect)?;
+    let row = if bindings.is_empty() {
+        1
+    } else {
+        cursor.min(bindings.len() - 1) + 1
+    };
+    let view = PaneView::from_lines(lines).with_cursor_row(row);
+    popup.set_view(lua, &view)
+}
+
 fn render_capture(
     lua: &Lua,
     popup: &Popup,
-    current: &[String],
+    title: &str,
+    target_desc: &str,
     captured: &[String],
-    cleared: bool,
 ) -> LuaResult<()> {
-    let cur_str = format_keys(current);
-    let cap_line = if cleared {
-        StyledLine::plain("  Captured: ").push_styled("(cleared - <CR> to unbind)", "WarningMsg")
-    } else if captured.is_empty() {
+    let cap_line = if captured.is_empty() {
         StyledLine::plain("  Captured: ").push_styled("(press any key...)", "Comment")
     } else {
         StyledLine::plain("  Captured: ").push_styled(format!(" {} ", captured.join("")), "Search")
     };
-
-    let view = PaneView::from_lines(vec![
-        StyledLine::plain("  Current:  ").push_styled(cur_str, "Title"),
+    let lines = vec![
+        StyledLine::plain("  Target:   ").push_styled(target_desc.to_string(), "Title"),
         cap_line,
         StyledLine::empty(),
-        StyledLine::styled(FOOTER_HINT, "Comment"),
-    ])
-    .with_cursor_row(1);
+        StyledLine::styled(CAPTURE_FOOTER, "Comment"),
+    ];
+    let rect = compute_rect(lua, title, 2)?;
+    popup.set_rect(lua, rect)?;
+    let view = PaneView::from_lines(lines).with_cursor_row(1);
     popup.set_view(lua, &view)
 }
 
@@ -117,26 +156,42 @@ fn capture_next_key(lua: &Lua) -> LuaResult<String> {
     Ok(translated)
 }
 
-fn run_capture_loop(
+fn start_capture(
     lua: &Lua,
     popup: Popup,
-    current: Vec<String>,
-    captured: Rc<RefCell<Vec<String>>>,
-    cleared: Rc<Cell<bool>>,
+    title: String,
+    bindings: Rc<RefCell<Vec<String>>>,
+    cursor: Rc<Cell<usize>>,
     closed: Rc<Cell<bool>>,
-    close_fn: LuaFunction,
-    on_confirm: LuaFunction,
+    capturing: Rc<Cell<bool>>,
+    target: CaptureTarget,
 ) -> LuaResult<()> {
+    if closed.get() || capturing.replace(true) {
+        return Ok(());
+    }
+    let target_desc = match &target {
+        CaptureTarget::Add => "Add new binding".to_string(),
+        CaptureTarget::Replace(idx) => {
+            let old = bindings
+                .borrow()
+                .get(*idx)
+                .cloned()
+                .unwrap_or_else(|| "(none)".to_string());
+            format!("Replace #{}: {old}", idx + 1)
+        }
+    };
+    render_capture(lua, &popup, &title, &target_desc, &[])?;
+
     let vim: LuaTable = lua.globals().get("vim")?;
     let schedule: LuaFunction = vim.get("schedule")?;
     let step = lua.create_function(move |lua, ()| {
+        let mut captured: Vec<String> = Vec::new();
         loop {
             if closed.get() || !popup.is_valid(lua).unwrap_or(false) {
                 break;
             }
             let _ = nvim::api(lua)?.cmd("redraw");
             let Ok(key) = capture_next_key(lua) else {
-                let _ = close_fn.call::<()>(());
                 break;
             };
             if closed.get() {
@@ -144,38 +199,45 @@ fn run_capture_loop(
             }
 
             match key.as_str() {
-                "<Esc>" => {
-                    let _ = close_fn.call::<()>(());
-                    break;
-                }
+                "<Esc>" => break,
                 "<CR>" => {
-                    let result = if cleared.get() {
-                        Vec::new()
-                    } else {
-                        let chord = captured.borrow().join("");
-                        if chord.is_empty() {
-                            current.clone()
-                        } else {
-                            vec![chord]
+                    let chord = captured.join("");
+                    if !chord.is_empty() {
+                        let mut list = bindings.borrow_mut();
+                        match target {
+                            CaptureTarget::Add => {
+                                if !list.iter().any(|k| k == &chord) {
+                                    list.push(chord);
+                                    cursor.set(list.len() - 1);
+                                }
+                            }
+                            CaptureTarget::Replace(idx) => {
+                                if let Some(slot) = list.get_mut(idx) {
+                                    *slot = chord;
+                                    cursor.set(idx);
+                                } else {
+                                    list.push(chord);
+                                    cursor.set(list.len() - 1);
+                                }
+                            }
                         }
-                    };
-                    let _ = close_fn.call::<()>(());
-                    let seq = lua.create_sequence_from(result)?;
-                    on_confirm.call::<()>(seq)?;
+                    }
                     break;
                 }
                 "<BS>" | "<Del>" => {
-                    captured.borrow_mut().clear();
-                    cleared.set(true);
-                    render_capture(lua, &popup, &current, &[], true)?;
+                    captured.clear();
+                    render_capture(lua, &popup, &title, &target_desc, &captured)?;
                 }
                 "" => continue,
                 other => {
-                    cleared.set(false);
-                    captured.borrow_mut().push(other.to_string());
-                    render_capture(lua, &popup, &current, &captured.borrow(), false)?;
+                    captured.push(other.to_string());
+                    render_capture(lua, &popup, &title, &target_desc, &captured)?;
                 }
             }
+        }
+        capturing.set(false);
+        if !closed.get() && popup.is_valid(lua).unwrap_or(false) {
+            render_list(lua, &popup, &title, &bindings.borrow(), cursor.get())?;
         }
         Ok(())
     })?;
@@ -183,20 +245,23 @@ fn run_capture_loop(
 }
 
 impl KeymapCapture {
-    /// Open a centered real-time keymap capture dialog.
+    /// Open a centered multi-binding keymap editor.
     /// Invokes `on_confirm(keys: string[])` when saved with `<CR>`.
     pub fn open(lua: &Lua, opts: KeymapCaptureOpts, on_confirm: LuaFunction) -> LuaResult<Self> {
-        let rect = compute_rect(lua, &opts.title)?;
+        let initial_len = opts.current.len().max(1);
+        let rect = compute_rect(lua, &opts.title, initial_len)?;
         let mut popup_opts = PopupOpts::default()
-            .with_title(opts.title)
+            .with_title(opts.title.clone())
             .focus(true)
             .cursorline(false);
         popup_opts.namespace = opts.namespace;
         let popup = Popup::open(lua, rect, popup_opts)?;
 
-        let captured = Rc::new(RefCell::new(Vec::new()));
-        let cleared = Rc::new(Cell::new(false));
+        let title = opts.title;
+        let bindings = Rc::new(RefCell::new(opts.current));
+        let cursor = Rc::new(Cell::new(0usize));
         let closed = Rc::new(Cell::new(false));
+        let capturing = Rc::new(Cell::new(false));
         let prev_guicursor = hide_cursor(lua)?;
         let augroup = nvim::api(lua)?.create_augroup(
             lua,
@@ -204,7 +269,7 @@ impl KeymapCapture {
             true,
         )?;
 
-        render_capture(lua, &popup, &opts.current, &[], false)?;
+        render_list(lua, &popup, &title, &bindings.borrow(), cursor.get())?;
 
         let close_only = {
             let popup = popup.clone();
@@ -221,12 +286,163 @@ impl KeymapCapture {
             })?
         };
 
+        let bind_move = |lhs: &str, delta: isize| -> LuaResult<()> {
+            let popup_c = popup.clone();
+            let title_c = title.clone();
+            let bindings_c = Rc::clone(&bindings);
+            let cursor_c = Rc::clone(&cursor);
+            popup.bind_keymap(
+                lua,
+                "n",
+                lhs,
+                lua.create_function(move |lua, ()| {
+                    let len = bindings_c.borrow().len();
+                    if len == 0 {
+                        return Ok(());
+                    }
+                    let cur = cursor_c.get().min(len - 1);
+                    let next = if delta < 0 {
+                        cur.saturating_sub(1)
+                    } else {
+                        (cur + 1).min(len - 1)
+                    };
+                    cursor_c.set(next);
+                    render_list(lua, &popup_c, &title_c, &bindings_c.borrow(), next)
+                })?,
+            )
+        };
+        bind_move("j", 1)?;
+        bind_move("<Down>", 1)?;
+        bind_move("k", -1)?;
+        bind_move("<Up>", -1)?;
+
+        {
+            let popup_c = popup.clone();
+            let title_c = title.clone();
+            let bindings_c = Rc::clone(&bindings);
+            let cursor_c = Rc::clone(&cursor);
+            let closed_c = Rc::clone(&closed);
+            let capturing_c = Rc::clone(&capturing);
+            popup.bind_keymap(
+                lua,
+                "n",
+                "a",
+                lua.create_function(move |lua, ()| {
+                    start_capture(
+                        lua,
+                        popup_c.clone(),
+                        title_c.clone(),
+                        Rc::clone(&bindings_c),
+                        Rc::clone(&cursor_c),
+                        Rc::clone(&closed_c),
+                        Rc::clone(&capturing_c),
+                        CaptureTarget::Add,
+                    )
+                })?,
+            )?;
+        }
+
+        {
+            let popup_c = popup.clone();
+            let title_c = title.clone();
+            let bindings_c = Rc::clone(&bindings);
+            let cursor_c = Rc::clone(&cursor);
+            let closed_c = Rc::clone(&closed);
+            let capturing_c = Rc::clone(&capturing);
+            popup.bind_keymap(
+                lua,
+                "n",
+                "r",
+                lua.create_function(move |lua, ()| {
+                    let len = bindings_c.borrow().len();
+                    let target = if len == 0 {
+                        CaptureTarget::Add
+                    } else {
+                        CaptureTarget::Replace(cursor_c.get().min(len - 1))
+                    };
+                    start_capture(
+                        lua,
+                        popup_c.clone(),
+                        title_c.clone(),
+                        Rc::clone(&bindings_c),
+                        Rc::clone(&cursor_c),
+                        Rc::clone(&closed_c),
+                        Rc::clone(&capturing_c),
+                        target,
+                    )
+                })?,
+            )?;
+        }
+
+        {
+            let popup_c = popup.clone();
+            let title_c = title.clone();
+            let bindings_c = Rc::clone(&bindings);
+            let cursor_c = Rc::clone(&cursor);
+            popup.bind_keymap(
+                lua,
+                "n",
+                "d",
+                lua.create_function(move |lua, ()| {
+                    let mut list = bindings_c.borrow_mut();
+                    if list.is_empty() {
+                        return Ok(());
+                    }
+                    let idx = cursor_c.get().min(list.len() - 1);
+                    list.remove(idx);
+                    let next = if list.is_empty() {
+                        0
+                    } else {
+                        idx.min(list.len() - 1)
+                    };
+                    cursor_c.set(next);
+                    render_list(lua, &popup_c, &title_c, &list, next)
+                })?,
+            )?;
+        }
+
+        {
+            let popup_c = popup.clone();
+            let title_c = title.clone();
+            let bindings_c = Rc::clone(&bindings);
+            let cursor_c = Rc::clone(&cursor);
+            popup.bind_keymap(
+                lua,
+                "n",
+                "c",
+                lua.create_function(move |lua, ()| {
+                    bindings_c.borrow_mut().clear();
+                    cursor_c.set(0);
+                    render_list(lua, &popup_c, &title_c, &[], 0)
+                })?,
+            )?;
+        }
+
+        {
+            let close_fn = close_only.clone();
+            let bindings_c = Rc::clone(&bindings);
+            popup.bind_keymap(
+                lua,
+                "n",
+                "<CR>",
+                lua.create_function(move |lua, ()| {
+                    let result = bindings_c.borrow().clone();
+                    close_fn.call::<()>(())?;
+                    let seq = lua.create_sequence_from(result)?;
+                    on_confirm.call::<()>(seq)
+                })?,
+            )?;
+        }
+
+        for lhs in ["q", "<Esc>"] {
+            popup.bind_keymap(lua, "n", lhs, close_only.clone())?;
+        }
+
         let win_id = popup.win;
-        let close_for_ev = close_only.clone();
         let win_closed_cb = lua.create_function(move |_, ev: LuaTable| {
             let matched: Option<String> = ev.get("match")?;
             if matched.and_then(|s| s.parse::<i64>().ok()) == Some(win_id) {
-                close_for_ev.call::<()>(())?;
+                close_only.call::<()>(())?;
             }
             Ok(())
         })?;
@@ -234,17 +450,6 @@ impl KeymapCapture {
         ev_opts.set("group", augroup)?;
         ev_opts.set("callback", win_closed_cb)?;
         nvim::api(lua)?.create_autocmd("WinClosed", &ev_opts)?;
-
-        run_capture_loop(
-            lua,
-            popup.clone(),
-            opts.current,
-            captured,
-            cleared,
-            closed,
-            close_only,
-            on_confirm,
-        )?;
 
         Ok(Self { popup })
     }
@@ -260,8 +465,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn format_keys_handles_empty_and_multiple() {
-        assert_eq!(format_keys(&[]), "(unbound)");
-        assert_eq!(format_keys(&["<C-\\>".to_string()]), "<C-\\>");
+    fn keymap_capture_opts_preserves_bindings() {
+        let opts = KeymapCaptureOpts::default()
+            .with_title("comment.toggle_line")
+            .with_current(vec!["<C-/>".to_string(), "<C-_>".to_string()]);
+        assert_eq!(opts.title, "comment.toggle_line");
+        assert_eq!(opts.current, vec!["<C-/>", "<C-_>"]);
     }
 }
