@@ -20,6 +20,17 @@ pub struct TreeNode {
 /// Canonical identifier used by both `Plugin::NAME` and `PluginSpec::id`.
 pub const PLUGIN_ID: &str = "tree";
 
+/// Strongly-typed setting keys declared by the `tree` plugin.
+pub mod keys {
+    use nvim_core_types::settings::SettingKey;
+
+    pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
+    pub const WIDTH: SettingKey<i64> = SettingKey::new("width");
+    pub const SHOW_HIDDEN: SettingKey<bool> = SettingKey::new("show_hidden");
+    pub const GIT_STATUS: SettingKey<bool> = SettingKey::new("git_status");
+    pub const AUTO_OPEN: SettingKey<bool> = SettingKey::new("auto_open");
+}
+
 /// Returns the settings schema declared by the `tree` plugin.
 pub fn plugin_spec() -> PluginSpec {
     PluginSpec {
@@ -27,7 +38,7 @@ pub fn plugin_spec() -> PluginSpec {
         name: "Tree".into(),
         settings: vec![
             SettingItem {
-                key: "toggle".into(),
+                key: keys::TOGGLE.key.into(),
                 label: "Toggle tree".into(),
                 description: "Keymap to toggle the left project file tree sidebar.".into(),
                 kind: SettingKind::Keymap {
@@ -36,7 +47,7 @@ pub fn plugin_spec() -> PluginSpec {
                 default: SettingValue::StringList(vec!["<leader>e".into()]),
             },
             SettingItem {
-                key: "width".into(),
+                key: keys::WIDTH.key.into(),
                 label: "Sidebar width".into(),
                 description: "Width of the file tree sidebar in columns.".into(),
                 kind: SettingKind::Int {
@@ -46,14 +57,14 @@ pub fn plugin_spec() -> PluginSpec {
                 default: SettingValue::Int(30),
             },
             SettingItem {
-                key: "show_hidden".into(),
+                key: keys::SHOW_HIDDEN.key.into(),
                 label: "Show hidden files".into(),
                 description: "Display dotfiles and hidden directories in the tree.".into(),
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(false),
             },
             SettingItem {
-                key: "git_status".into(),
+                key: keys::GIT_STATUS.key.into(),
                 label: "Git status".into(),
                 description: "Show Git status indicators and propagate them to parent directories."
                     .into(),
@@ -61,7 +72,7 @@ pub fn plugin_spec() -> PluginSpec {
                 default: SettingValue::Bool(true),
             },
             SettingItem {
-                key: "auto_open".into(),
+                key: keys::AUTO_OPEN.key.into(),
                 label: "Auto open".into(),
                 description:
                     "Automatically open the file tree when starting nvim with no file arguments."

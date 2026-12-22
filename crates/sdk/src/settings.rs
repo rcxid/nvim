@@ -7,7 +7,9 @@
 use std::{collections::HashMap, fs, path::Path};
 
 use mlua::prelude::*;
-use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
+use nvim_core_types::settings::{
+    PluginSpec, SettingItem, SettingKey, SettingKind, SettingValue, SettingValueType,
+};
 
 use crate::{nvim, plugin::Plugin};
 
@@ -231,53 +233,6 @@ pub fn get_value(lua: &Lua, plugin_id: &str, key: &str) -> Option<SettingValue> 
         .or_else(|| find_item(lua, plugin_id, key).map(|(_, item)| item.default))
 }
 
-pub fn get_bool(lua: &Lua, plugin_id: &str, key: &str) -> bool {
-    if let Some(SettingValue::Bool(b)) = get_override(lua, plugin_id, key) {
-        return b;
-    }
-    match find_item(lua, plugin_id, key).map(|(_, item)| item.default) {
-        Some(SettingValue::Bool(b)) => b,
-        _ => {
-            debug_assert!(false, "unknown or non-bool setting: {plugin_id}.{key}");
-            false
-        }
-    }
-}
-
-pub fn get_int(lua: &Lua, plugin_id: &str, key: &str) -> i64 {
-    if let Some(SettingValue::Int(n)) = get_override(lua, plugin_id, key) {
-        return n;
-    }
-    match find_item(lua, plugin_id, key).map(|(_, item)| item.default) {
-        Some(SettingValue::Int(n)) => n,
-        _ => {
-            debug_assert!(false, "unknown or non-int setting: {plugin_id}.{key}");
-            0
-        }
-    }
-}
-
-pub fn get_string(lua: &Lua, plugin_id: &str, key: &str) -> String {
-    if let Some(SettingValue::String(s)) = get_override(lua, plugin_id, key) {
-        return s;
-    }
-    match find_item(lua, plugin_id, key).map(|(_, item)| item.default) {
-        Some(SettingValue::String(s)) => s,
-        _ => {
-            debug_assert!(false, "unknown or non-string setting: {plugin_id}.{key}");
-            String::new()
-        }
-    }
-}
-
-pub fn get_string_list(lua: &Lua, plugin_id: &str, key: &str) -> Vec<String> {
-    match get_value(lua, plugin_id, key) {
-        Some(SettingValue::StringList(list)) => list,
-        Some(SettingValue::String(s)) if !s.is_empty() => vec![s],
-        _ => Vec::new(),
-    }
-}
-
 pub fn set_value(
     lua: &Lua,
     plugin_id: &str,
@@ -323,24 +278,44 @@ impl<'a> PluginSettings<'a> {
         Self { lua, plugin_id }
     }
 
+    pub fn get<T: SettingValueType + Default>(&self, key: SettingKey<T>) -> T {
+        if let Some(val) =
+            get_override(self.lua, self.plugin_id, key.key).and_then(T::from_setting_value)
+        {
+            return val;
+        }
+        if let Some(default) = find_item(self.lua, self.plugin_id, key.key)
+            .and_then(|(_, item)| T::from_setting_value(item.default))
+        {
+            return default;
+        }
+        debug_assert!(
+            false,
+            "unknown or non-{} setting: {}.{}",
+            T::KIND_NAME,
+            self.plugin_id,
+            key.key
+        );
+        T::default()
+    }
+
+    pub fn set<T: SettingValueType>(
+        &self,
+        key: SettingKey<T>,
+        value: T,
+        save: bool,
+    ) -> LuaResult<()> {
+        set_value(
+            self.lua,
+            self.plugin_id,
+            key.key,
+            value.into_setting_value(),
+            save,
+        )
+    }
+
     pub fn get_value(&self, key: &str) -> Option<SettingValue> {
         get_value(self.lua, self.plugin_id, key)
-    }
-
-    pub fn get_bool(&self, key: &str) -> bool {
-        get_bool(self.lua, self.plugin_id, key)
-    }
-
-    pub fn get_int(&self, key: &str) -> i64 {
-        get_int(self.lua, self.plugin_id, key)
-    }
-
-    pub fn get_string(&self, key: &str) -> String {
-        get_string(self.lua, self.plugin_id, key)
-    }
-
-    pub fn get_string_list(&self, key: &str) -> Vec<String> {
-        get_string_list(self.lua, self.plugin_id, key)
     }
 
     pub fn set_value(&self, key: &str, value: SettingValue, save: bool) -> LuaResult<()> {

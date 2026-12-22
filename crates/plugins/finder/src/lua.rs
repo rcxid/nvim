@@ -55,21 +55,21 @@ fn ensure_state(lua: &Lua) {
 }
 
 fn effective_max_results(lua: &Lua) -> usize {
-    let n = FinderPlugin::settings(lua).get_int("max_results");
+    let n = FinderPlugin::settings(lua).get(crate::keys::MAX_RESULTS);
     if n >= 10 { (n.min(500)) as usize } else { 100 }
 }
 
 fn effective_preview_lines(lua: &Lua) -> usize {
-    let n = FinderPlugin::settings(lua).get_int("preview_lines");
+    let n = FinderPlugin::settings(lua).get(crate::keys::PREVIEW_LINES);
     if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
 fn effective_show_hidden(lua: &Lua) -> bool {
-    FinderPlugin::settings(lua).get_bool("show_hidden")
+    FinderPlugin::settings(lua).get(crate::keys::SHOW_HIDDEN)
 }
 
 fn effective_skip_binary(lua: &Lua) -> bool {
-    FinderPlugin::settings(lua).get_bool("skip_binary")
+    FinderPlugin::settings(lua).get(crate::keys::SKIP_BINARY)
 }
 
 fn ui_is_open(lua: &Lua) -> bool {

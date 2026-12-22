@@ -8,6 +8,14 @@ use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingVal
 /// Canonical identifier used by both `Plugin::NAME` and `PluginSpec::id`.
 pub const PLUGIN_ID: &str = "comment";
 
+/// Strongly-typed setting keys declared by the `comment` plugin.
+pub mod keys {
+    use nvim_core_types::settings::SettingKey;
+
+    pub const TOGGLE_LINE: SettingKey<Vec<String>> = SettingKey::new("toggle_line");
+    pub const PAD_SPACE: SettingKey<bool> = SettingKey::new("pad_space");
+}
+
 /// Returns the settings schema declared by the `comment` plugin.
 pub fn plugin_spec() -> PluginSpec {
     PluginSpec {
@@ -15,7 +23,7 @@ pub fn plugin_spec() -> PluginSpec {
         name: "Comment".into(),
         settings: vec![
             SettingItem {
-                key: "toggle_line".into(),
+                key: keys::TOGGLE_LINE.key.into(),
                 label: "Toggle line comment".into(),
                 description: "Keymaps to toggle line comments in normal, visual, and insert modes."
                     .into(),
@@ -25,7 +33,7 @@ pub fn plugin_spec() -> PluginSpec {
                 default: SettingValue::StringList(vec!["<C-/>".into(), "<C-_>".into()]),
             },
             SettingItem {
-                key: "pad_space".into(),
+                key: keys::PAD_SPACE.key.into(),
                 label: "Pad space".into(),
                 description: "Insert a single space between comment delimiter and code.".into(),
                 kind: SettingKind::Bool,

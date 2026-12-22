@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use mlua::prelude::*;
-use nvim_core_types::settings::{PluginSpec, SettingValue};
+use nvim_core_types::settings::PluginSpec;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::split_float;
 
@@ -72,18 +72,18 @@ fn format_size(bytes: u64) -> String {
 fn effective_file_types(lua: &Lua) -> Vec<String> {
     let settings = ScratchPlugin::settings(lua);
     let types: Vec<String> = settings
-        .get_string_list("file_types")
+        .get(crate::keys::FILE_TYPES)
         .into_iter()
         .filter(|v| !v.trim().is_empty())
         .collect();
     if !types.is_empty() {
         return types;
     }
-    vec![settings.get_string("default_ext")]
+    vec![settings.get(crate::keys::DEFAULT_EXT)]
 }
 
 fn effective_preview_lines(lua: &Lua) -> usize {
-    let n = ScratchPlugin::settings(lua).get_int("preview_lines");
+    let n = ScratchPlugin::settings(lua).get(crate::keys::PREVIEW_LINES);
     if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
@@ -96,7 +96,7 @@ fn remember_file_type(lua: &Lua, ext: &str) -> LuaResult<()> {
         return Ok(());
     }
     current.push(ext.to_string());
-    ScratchPlugin::settings(lua).set_value("file_types", SettingValue::StringList(current), true)
+    ScratchPlugin::settings(lua).set(crate::keys::FILE_TYPES, current, true)
 }
 
 fn ui_is_open(lua: &Lua) -> bool {

@@ -3,7 +3,7 @@ use nvim_core_types::settings::PluginSpec;
 use nvim_sdk::{nvim, plugin::Plugin};
 
 fn effective_pad_space(lua: &Lua) -> bool {
-    CommentPlugin::settings(lua).get_bool("pad_space")
+    CommentPlugin::settings(lua).get(crate::keys::PAD_SPACE)
 }
 
 fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {

@@ -1,5 +1,7 @@
 //! Schema-driven plugin settings types and TOML <-> JSON conversion helpers.
 
+use std::marker::PhantomData;
+
 use serde::{Deserialize, Serialize};
 
 /// Describes the type of a setting item and determines how the Settings UI renders it.
@@ -32,6 +34,91 @@ pub struct SettingItem {
     pub description: String,
     pub kind: SettingKind,
     pub default: SettingValue,
+}
+
+/// Zero-overhead strongly-typed setting key linking a key name to its expected value type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingKey<T> {
+    pub key: &'static str,
+    _ty: PhantomData<T>,
+}
+
+impl<T> SettingKey<T> {
+    pub const fn new(key: &'static str) -> Self {
+        Self {
+            key,
+            _ty: PhantomData,
+        }
+    }
+}
+
+/// Maps a concrete Rust type to and from [`SettingValue`].
+pub trait SettingValueType: Sized {
+    const KIND_NAME: &'static str;
+
+    fn from_setting_value(value: SettingValue) -> Option<Self>;
+    fn into_setting_value(self) -> SettingValue;
+}
+
+impl SettingValueType for bool {
+    const KIND_NAME: &'static str = "bool";
+
+    fn from_setting_value(value: SettingValue) -> Option<Self> {
+        match value {
+            SettingValue::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    fn into_setting_value(self) -> SettingValue {
+        SettingValue::Bool(self)
+    }
+}
+
+impl SettingValueType for i64 {
+    const KIND_NAME: &'static str = "int";
+
+    fn from_setting_value(value: SettingValue) -> Option<Self> {
+        match value {
+            SettingValue::Int(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    fn into_setting_value(self) -> SettingValue {
+        SettingValue::Int(self)
+    }
+}
+
+impl SettingValueType for String {
+    const KIND_NAME: &'static str = "string";
+
+    fn from_setting_value(value: SettingValue) -> Option<Self> {
+        match value {
+            SettingValue::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn into_setting_value(self) -> SettingValue {
+        SettingValue::String(self)
+    }
+}
+
+impl SettingValueType for Vec<String> {
+    const KIND_NAME: &'static str = "string_list";
+
+    fn from_setting_value(value: SettingValue) -> Option<Self> {
+        match value {
+            SettingValue::StringList(list) => Some(list),
+            SettingValue::String(s) if !s.is_empty() => Some(vec![s]),
+            _ => None,
+        }
+    }
+
+    fn into_setting_value(self) -> SettingValue {
+        SettingValue::StringList(self)
+    }
 }
 
 /// Schema description exposed by a plugin to the Settings UI.
