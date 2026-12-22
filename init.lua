@@ -7,6 +7,6 @@ require("config.options")
 require("config.keymaps")
 require("config.lsp").setup()
 require("config.tabline").setup()
-require("config.session").setup()
-require("config.tree").setup()
+require("nvim_core").session.setup()
+require("nvim_core").tree.setup()
 

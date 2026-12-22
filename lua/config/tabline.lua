@@ -78,11 +78,11 @@ local function pad_to_width(text, width)
 end
 
 local function tree_offset_prefix()
-  local ok, tree = pcall(require, "config.tree")
-  if not ok or not tree.width then
+  local ok, core = pcall(require, "nvim_core")
+  if not ok or not core.tree or not core.tree.width then
     return ""
   end
-  local w = tree.width()
+  local w = core.tree.width()
   if w <= 0 then
     return ""
   end
