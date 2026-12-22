@@ -48,7 +48,7 @@
     ├── bridge/                 # 唯一的 cdylib：MODULES 注册表 + debug（~50 行）
     ├── core/                   # 纯数据契约（PluginSpec / SettingKind / RenderLine，无 mlua）
     ├── sdk/                    # 运行时 SDK（Rc<NvimApi> / to_lua_err / state_ref / settings store）
-    ├── ui/                     # 通用 UI 组件库（split_float 等）
+    ├── ui/                     # 通用 UI 组件库（layout / builder / renderer / app / components）
     └── plugins/                # 业务插件（核心逻辑 + plugin_spec + Lua UI 高内聚）
         ├── comment/            # 代码注释插件
         ├── finder/             # 模糊文件搜索 + live_grep
@@ -218,7 +218,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ## 12. `scratch` 插件规划（v1）
 
-统一管理持久化磁盘临时文件（非 scratch buffer），方便随手记录片段、草稿、实验代码或排查日志，并直接复用 `lua/ui/split_float.lua` 实现**左侧文件列表 + 右侧实时预览**。
+统一管理持久化磁盘临时文件（非 scratch buffer），方便随手记录片段、草稿、实验代码或排查日志，并基于 `nvim_ui` 的 `ViewLayout` + `Menu` + `Preview` 实现**左侧文件列表 + 右侧实时预览**。
 
 - **存储路径**：`stdpath("data")/nvim_core/scratch/`（真实磁盘文件，可跨会话保留，不污染任何项目仓库）。
 - **命名与文件类型记忆**：
@@ -243,7 +243,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
   - 沿用方案 A，新增 `scratch.rs` 并在 `MODULES` 注册表中追加 `scratch`（含 `schema: Some(nvim_scratch::plugin_spec)`），自动获得懒加载与 Settings Schema。
 - **Lua 侧（`lua/config/scratch.lua`）**：
   - **快速新建**：`vim.ui.select` 选择 `file_types`（或选 `+ Custom...` 输入新类型并自动回写 `settings.toml`）→ `vim.ui.input` 输入文件名（留空则用时间戳命名）→ 调用 Rust 创建文件 → 在主编辑窗口打开（注意避开 `tree` 等侧边栏）。
-  - **列表与预览浮窗**：直接复用 `lua/ui/split_float.lua`：
+  - **列表与预览浮窗**：基于 `nvim_ui` 的 `ViewLayout::horizontal` + `Menu` + `Preview`：
     - 左侧：显示所有临时文件（文件名 + 大小/时间摘要），光标移动（`CursorMoved`）自动刷新右侧预览。
     - 右侧：实时展示当前选中文件的前 `preview_lines` 行内容（并按扩展名设置 `filetype`，享受语法高亮）。
     - 按键：
@@ -259,7 +259,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 ## 13. `finder` 插件规划（v1）
 
-极简全局模糊文件搜索器（类似精简版 Telescope），直接复用 `lua/ui/split_float.lua` 双栏浮窗展示搜索结果与文件内容预览。
+极简全局模糊文件搜索器（类似精简版 Telescope），基于 `nvim_ui` 的 `ViewLayout` + `Input` + `Menu` + `Preview` 展示搜索框、搜索结果与文件内容预览。
 
 - **Rust 侧（`crates/finder`）**：
   - 声明 `plugin_spec()`，自动接入 `:NvimCoreSettings`：
@@ -276,7 +276,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 - **Bridge 侧（`crates/bridge/src/finder.rs`）**：
   - 沿用方案 A，暴露 `collect`、`match_files`、`grep_files`、`preview`，并在 `MODULES` 注册表中追加 `finder`。
 - **Lua 侧（`lua/config/finder.lua`）**：
-  - 已通过 `crates/bridge/src/nvim.rs` + `split_float::open` 迁入 Rust `crates/bridge/src/finder.rs`，`lua/config/finder.lua` 精简为 2 行薄壳（`return require("nvim_core").finder`）。
+  - 已迁入 Rust `crates/plugins/finder`（`ViewLayout` + `Input` + `Menu` + `Preview`），通过 `nvim_core.finder` 按需加载。
   - 内容搜索模式下右侧预览自动滚动并高亮命中行，`<CR>` 打开文件后直接跳到对应 `line, col`。
   - 按键：输入即过滤、`<C-n>`/`<C-p>`/`<Down>`/`<Up>` 上下选择、`<CR>` 在主编辑窗口打开、`<Esc>`/`<C-c>` 关闭。
   - 命令：`:NvimCoreFinderFiles`、`:NvimCoreFinderGrep`。
@@ -327,7 +327,7 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 ## 15. 关键技术注意点
 
 1. **单 `.so` 懒初始化与模块注册表**：`crates/bridge/src/lib.rs` 通过编译期静态注册表 `const MODULES: &[ModuleEntry]` 与 `ModuleEntry::of::<P: Plugin>()` 统一维护子模块名称、`build(lua)` 工厂函数和可选的 `schema`（`PluginSpec`）提供函数；`__index` 元表与 `settings` schema 收集均直接复用该表，新增插件只需实现 `nvim_sdk::plugin::Plugin` 并追加 1 项即可自动接入懒加载与 Settings UI。带配置的插件在 `src/lib.rs` 定义单一常量 `pub const PLUGIN_ID: &str`，供 `plugin_spec()` 与 `Plugin::NAME` 复用，内部统一通过 `XxxPlugin::settings(lua)` 读写配置（零堆分配、避免硬编码 `plugin_id`）。
-2. **轻量 `NvimApi` 封装（不依赖 `nvim-oxi`）**：`crates/bridge/src/nvim.rs` 将高频 `vim.api` / `vim.fn` / `vim.keymap` / `vim.filetype` / `vim.ui` 函数缓存在 `mlua` `AppData` 中（以 **`Rc<NvimApi>`** 存放：Neovim Lua 状态严格单线程，返回 `Rc::clone` 只需一次非原子引用计数 +1，比逐个 clone 句柄或使用 `Arc` 更轻，且能立即释放 `AppDataRef` 借用避免重入回调 panic），零 C ABI 耦合；已完成 `split_float`、`tree`、`finder`、`scratch`、`settings_ui`、`comment`、`settings`（直接用 `toml` 读写 `settings.toml`，消除 Rust→Lua→Rust 往返）全部迁移。
+2. **轻量 `NvimApi` 封装（不依赖 `nvim-oxi`）**：`crates/sdk/src/nvim.rs` 将高频 `vim.api` / `vim.fn` / `vim.keymap` / `vim.filetype` / `vim.ui` 函数缓存在 `mlua` `AppData` 中（以 **`Rc<NvimApi>`** 存放：Neovim Lua 状态严格单线程，返回 `Rc::clone` 只需一次非原子引用计数 +1，比逐个 clone 句柄或使用 `Arc` 更轻，且能立即释放 `AppDataRef` 借用避免重入回调 panic），零 C ABI 耦合；全部浮窗插件已迁移至 `nvim_ui` 的 `ViewLayout` + `Popup` / `Input` / `Menu` / `Preview`（旧 `split_float` 已移除），`settings` 直接用 `toml` 读写 `settings.toml` 消除 Rust→Lua→Rust 往返。
 3. **后台线程与 Neovim 线程安全**：后续插件若引入后台线程（如文件扫描、`git` 状态计算），**禁止在子线程直接调用 Lua 或 Neovim API**，必须通过 `vim.uv.new_async()` 唤醒主线程，再由主线程拉取结果并刷新 UI。
 4. **macOS 动态库链接**：如编译阶段出现未定义 Lua 符号问题，在 `.cargo/config.toml` 中为 Darwin 目标配置 `-undefined dynamic_lookup`。
 5. **插件上下文封装 `PluginCtx<'a, P>`（规划中，暂未开发）**：严禁在全局静态变量或 `AppData` 中缓存 `&Lua`（`&Lua` 非 `'static`，会引入 `unsafe`、悬垂指针风险及并发单测问题），应继续显式传递生命周期受限的 `&Lua`。后续若 `tree` / `finder` 等大插件内部透传 `lua` 过于繁琐，可在 `nvim_sdk` 增加零开销泛型 `PluginCtx<'a, P: Plugin>`（包装 `&'a Lua` 与 `PhantomData<P>`，提供 `settings()` / `api()` / `state_ref()` / `state_mut()`）：

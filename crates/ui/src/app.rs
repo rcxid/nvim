@@ -37,13 +37,13 @@ struct AppSlot<A: TuiApp> {
     ui: Option<LuaTable>,
 }
 
-/// Attach a `TuiApp` instance and its open `split_float` handle to `lua`'s `AppData`.
+/// Attach a `TuiApp` instance and its open UI handle table to `lua`'s `AppData`.
 pub fn mount<A: TuiApp>(lua: &Lua, app: A, ui: LuaTable) -> LuaResult<()> {
     lua.set_app_data(AppSlot { app, ui: Some(ui) });
     redraw::<A>(lua)
 }
 
-/// Clear the stored `split_float` handle when the UI closes.
+/// Clear the stored UI handle table when the UI closes.
 pub fn unmount<A: TuiApp>(lua: &Lua) {
     if let Ok(Some(mut slot)) = lua.try_app_data_mut::<AppSlot<A>>() {
         slot.ui = None;

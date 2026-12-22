@@ -39,8 +39,8 @@ crates/
 │       └── render.rs          # 新增：Span / StyledLine / HighlightSpan / RenderedLines
 ├── ui/                        # 依赖 mlua + sdk + core
 │   └── src/
-│       ├── lib.rs             # 导出 split_float / renderer / runtime
-│       ├── split_float.rs     # 已有：双栏浮窗原语
+│       ├── lib.rs             # 导出 app / builder / components / layout / renderer
+│       ├── layout.rs          # 已有：纯 Rust 布局引擎（Horizontal / Vertical）
 │       ├── renderer.rs        # 新增：将 RenderedLines / PaneView 刷到 Neovim buffer
 │       └── app.rs             # 新增（阶段 3）：轻量 TuiApp trait 与事件分发壳
 └── plugins/
@@ -281,8 +281,8 @@ crates/ui/src/
 ├── lib.rs
 ├── renderer.rs          # 已有：PaneView / apply_pane_view（组件渲染底座）
 ├── app.rs               # 已有：TuiApp / Effect 运行时
-├── split_float.rs       # 已有：双栏浮窗原语（后续可基于 layout + popup 简化）
-├── layout.rs            # 新增：纯 Rust 布局计算（Horizontal / Vertical / Fixed / Percent / Fill）
+├── layout.rs            # 纯 Rust 布局计算（Horizontal / Vertical / Fixed / Percent / Fill）
+├── builder.rs           # ViewLayout 链式构建器（自动挂载组件与 VimResized/WinClosed）
 └── components/
     ├── mod.rs
     ├── popup.rs         # 浮窗基座：边框、标题、按 WinRect 放置与 Resize/WinClosed 清理
@@ -344,6 +344,6 @@ let rects = root.compute(screen_rect); // 按 pane id 返回对应 WinRect
 
 1. **V2-1**：实现 `crates/ui/src/layout.rs` + 纯 Rust 单元测试（左右/上下/嵌套/极小窗口边界）。
 2. **V2-2**：实现 `crates/ui/src/components/popup.rs`。
-3. **V2-3**：实现 `input.rs` / `menu.rs` / `preview.rs`，并优先在 `finder` 中试点替换手写的 `open_prompt_above_left` 与 `split_float` 拼装代码。
+3. **V2-3（已完成）**：实现 `input.rs` / `menu.rs` / `preview.rs` 与 `builder.rs`（`ViewLayout`），已完成 `finder` / `scratch` / `settings_ui` 全部迁移并移除旧 `split_float.rs`。
 4. **V2-4**：按需将 `scratch` / `settings_ui` 切换到 `Layout` + `Menu` + `Preview`。
 

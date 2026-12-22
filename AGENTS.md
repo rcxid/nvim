@@ -12,7 +12,7 @@
 1. **Workspace 成员定义**：根 `Cargo.toml` 显式列出基础设施 crate 与 `crates/plugins/*`（`members = ["crates/bridge", "crates/core", "crates/sdk", "crates/ui", "crates/plugins/*"]`）。
    - `crates/core`：纯数据契约（零 `mlua` 依赖）。
    - `crates/sdk`：运行时 SDK（`Rc<NvimApi>`、`to_lua_err`、`state_ref`/`state_mut`、`settings` 存储与 TOML 读写）。
-   - `crates/ui`：通用 UI 组件库（`split_float` 等）。
+   - `crates/ui`：通用 UI 组件库（`layout` / `builder` / `renderer` / `app` / `components`）。
    - `crates/plugins/*`：各业务插件（核心逻辑 + `plugin_spec()` + `lua` 导出高内聚）。
    - `crates/bridge`：唯一 `cdylib` 入口，负责 `MODULES` 注册表、`debug` 工具与 `nvim_core.so` 导出。
 2. **依赖版本声明**：
