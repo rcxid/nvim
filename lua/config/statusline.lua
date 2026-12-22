@@ -61,13 +61,19 @@ local function mode_label()
   return MODE_LABELS[m] or m:upper()
 end
 
-local function file_part()
-  local buf = vim.api.nvim_get_current_buf()
+local function active_win_buf()
+  local win = vim.g.statusline_winid
+  if not win or not vim.api.nvim_win_is_valid(win) then
+    win = vim.api.nvim_get_current_win()
+  end
+  local buf = vim.api.nvim_win_get_buf(win)
+  return win, buf
+end
+
+local function file_part(buf)
   local name = vim.api.nvim_buf_get_name(buf)
   local label
-  if vim.bo[buf].filetype == "nvim_core_tree" then
-    label = "[Tree]"
-  elseif name == "" then
+  if name == "" then
     label = "[No Name]"
   else
     label = vim.fn.fnamemodify(name, ":~:.")
@@ -78,9 +84,7 @@ local function file_part()
     table.insert(flags, "+")
   end
   if vim.bo[buf].readonly or not vim.bo[buf].modifiable then
-    if vim.bo[buf].filetype ~= "nvim_core_tree" then
-      table.insert(flags, "RO")
-    end
+    table.insert(flags, "RO")
   end
 
   if #flags > 0 then
@@ -89,8 +93,8 @@ local function file_part()
   return escape_statusline(label)
 end
 
-local function diagnostics_part()
-  local counts = vim.diagnostic.count(0)
+local function diagnostics_part(buf)
+  local counts = vim.diagnostic.count(buf)
   local errs = counts[vim.diagnostic.severity.ERROR] or 0
   local warns = counts[vim.diagnostic.severity.WARN] or 0
   if errs == 0 and warns == 0 then
@@ -108,19 +112,29 @@ local function diagnostics_part()
 end
 
 function M.render()
+  local win, buf = active_win_buf()
+  local ft = vim.bo[buf].filetype
+
+  if ft == "nvim_core_tree" then
+    local is_focused = win == vim.api.nvim_get_current_win()
+    if is_focused then
+      return "%#StatusLine# [Tree] %="
+    end
+    return "%#Normal#%="
+  end
+
   local left = { " " .. mode_label() }
   if _cached_branch then
     table.insert(left, escape_statusline(_cached_branch))
   end
-  table.insert(left, file_part())
+  table.insert(left, file_part(buf))
 
   local right = {}
-  local diag = diagnostics_part()
+  local diag = diagnostics_part(buf)
   if diag ~= "" then
     table.insert(right, diag)
   end
-  local ft = vim.bo.filetype
-  if ft ~= "" and ft ~= "nvim_core_tree" then
+  if ft ~= "" then
     table.insert(right, escape_statusline(ft))
   end
   table.insert(right, "%l:%c  %p%% ")
@@ -134,7 +148,7 @@ function M.setup()
   end
   _setup_done = true
 
-  vim.o.laststatus = 3
+  vim.o.laststatus = 2
   vim.o.showmode = false
   vim.o.statusline = "%!v:lua.require('config.statusline').render()"
 
