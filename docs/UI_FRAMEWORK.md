@@ -266,3 +266,84 @@ pub trait TuiApp: 'static {
 | **M2** | 新增 `crates/ui/src/renderer.rs`（`PaneView` / `apply_pane_view`），试点替换 `scratch` 与 `settings_ui` | `ui`、`scratch`、`settings_ui` | 删除对应手写 `col_start` / `make_hl` 代码；测试 + Neovim 实机验证 |
 | **M3** | 将 `finder` 与 `tree` 迁移到 `StyledLine` / `apply_pane_view` | `finder`、`tree` | 明显减少 `// safe:` 高亮偏移转换；测试 + 实机验证 |
 | **M4（按需）** | 抽取 `crates/ui/src/app.rs`（`TuiApp` + `Effect`），优先用于新开发的浮窗插件 | `ui` | 新插件 `update()` / `view()` 零 `mlua` 依赖且具备纯 Rust 单测 |
+
+---
+
+## 9. v2 演进方向：声明式布局与交互组件（`nui.nvim` 风格）
+
+> 状态：**规划中（暂未开发）**  
+> M1–M4 已解决「声明式文本高亮 + buffer 渲染 + 纯状态机运行时」，后续在此底座之上补齐**布局引擎（左右/上下/嵌套）**与**常用交互组件**，彻底替代插件内手写的浮窗坐标计算（如 `finder` 的 `open_prompt_above_left`）。
+
+### 9.1 目录结构
+
+```text
+crates/ui/src/
+├── lib.rs
+├── renderer.rs          # 已有：PaneView / apply_pane_view（组件渲染底座）
+├── app.rs               # 已有：TuiApp / Effect 运行时
+├── split_float.rs       # 已有：双栏浮窗原语（后续可基于 layout + popup 简化）
+├── layout.rs            # 新增：纯 Rust 布局计算（Horizontal / Vertical / Fixed / Percent / Fill）
+└── components/
+    ├── mod.rs
+    ├── popup.rs         # 浮窗基座：边框、标题、按 WinRect 放置与 Resize/WinClosed 清理
+    ├── input.rs         # 单行输入框：prompt / default / on_change / on_submit / on_cancel
+    ├── menu.rs          # 可选中列表：复用 StyledLine + PaneView，on_move / on_select
+    └── preview.rs       # 只读预览面板：复用 PaneView，filetype 高亮与行定位
+```
+
+### 9.2 纯 Rust 布局原语（`layout.rs`）
+
+- 零 `mlua` 依赖，使用**显式栈 `Vec`** 计算嵌套布局（禁止递归，遵循 `AGENTS.md`）。
+- 支持 `Direction::{Horizontal, Vertical}`（左右 / 上下）与 `Size::{Fixed(i64), Percent(f64), Fill}`。
+- 浮点比例计算前统一做 `is_finite()` + `clamp(0.0, 1.0)` 校验，禁止不安全的 `as` 转换。
+
+```rust
+pub struct WinRect {
+    pub row: i64,
+    pub col: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+pub enum Direction {
+    Horizontal, // 左右分栏
+    Vertical,   // 上下分栏
+}
+
+pub enum Size {
+    Fixed(i64),   // 固定行/列数（如 Input 固定 3 行）
+    Percent(f64), // 比例（0.0..=1.0）
+    Fill,         // 均分剩余空间
+}
+```
+
+以 `finder`（上方输入框 + 下方左列表右预览）为例：
+
+```rust
+let root = Layout::vertical(1)
+    .pane("input", Size::Fixed(3))
+    .split(
+        Size::Fill,
+        Layout::horizontal(2)
+            .pane("list", Size::Percent(0.45))
+            .pane("preview", Size::Fill),
+    );
+let rects = root.compute(screen_rect); // 按 pane id 返回对应 WinRect
+```
+
+### 9.3 组件职责划分
+
+| 组件 | 职责 | 关键能力 |
+|---|---|---|
+| **`Popup`** | 通用浮窗容器 | 边框、标题、按 `WinRect` 创建/更新、`WinClosed` / `VimResized` 自动清理 |
+| **`Input`** | 可编辑单行输入框 | `prompt`、`default`、`on_change`、`on_submit`、`on_cancel` |
+| **`Menu`** | 可选中列表 | 复用 `StyledLine` + `PaneView`、上下移动、`on_move`、`on_select` |
+| **`Preview`** | 只读预览面板 | 复用 `PaneView`、`filetype` 自动检测与高亮、指定行定位 |
+
+### 9.4 v2 渐进落地顺序
+
+1. **V2-1**：实现 `crates/ui/src/layout.rs` + 纯 Rust 单元测试（左右/上下/嵌套/极小窗口边界）。
+2. **V2-2**：实现 `crates/ui/src/components/popup.rs`。
+3. **V2-3**：实现 `input.rs` / `menu.rs` / `preview.rs`，并优先在 `finder` 中试点替换手写的 `open_prompt_above_left` 与 `split_float` 拼装代码。
+4. **V2-4**：按需将 `scratch` / `settings_ui` 切换到 `Layout` + `Menu` + `Preview`。
+
