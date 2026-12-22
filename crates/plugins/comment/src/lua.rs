@@ -51,7 +51,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set(
         "toggle_current_line",
         lua.create_function(|lua, ()| {
-            let line = nvim::api(lua)?.win_get_cursor(0)?.0;
+            let line = nvim::api(lua)?.win_get_cursor(0)?.row;
             toggle_range_inner(lua, line, line)
         })?,
     )?;
@@ -59,8 +59,8 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         "toggle_visual_selection",
         lua.create_function(|lua, ()| {
             let api = nvim::api(lua)?;
-            let mut start_line = api.buf_get_mark(0, "<")?.0;
-            let mut end_line = api.buf_get_mark(0, ">")?.0;
+            let mut start_line = api.buf_get_mark(0, "<")?.row;
+            let mut end_line = api.buf_get_mark(0, ">")?.row;
             if start_line > end_line {
                 std::mem::swap(&mut start_line, &mut end_line);
             }

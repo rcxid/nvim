@@ -8,6 +8,13 @@ use std::rc::Rc;
 use anyhow::Context;
 use mlua::prelude::*;
 
+/// 1-based line (`row`) and 0-based byte column (`col`) position returned by Neovim APIs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorPos {
+    pub row: i64,
+    pub col: i64,
+}
+
 /// Convert an `anyhow::Error` into a `LuaError` while preserving the full context chain.
 pub fn to_lua_err(err: anyhow::Error) -> LuaError {
     LuaError::runtime(format!("{err:#}"))
@@ -172,9 +179,12 @@ impl NvimApi {
         self.buf_line_count.call(buf)
     }
 
-    pub fn buf_get_mark(&self, buf: i64, name: &str) -> LuaResult<(i64, i64)> {
+    pub fn buf_get_mark(&self, buf: i64, name: &str) -> LuaResult<CursorPos> {
         let pos: LuaTable = self.buf_get_mark.call((buf, name))?;
-        Ok((pos.get(1)?, pos.get(2)?))
+        Ok(CursorPos {
+            row: pos.get(1)?,
+            col: pos.get(2)?,
+        })
     }
 
     pub fn buf_get_name(&self, buf: i64) -> LuaResult<String> {
@@ -248,9 +258,12 @@ impl NvimApi {
         self.win_set_width.call((win, width))
     }
 
-    pub fn win_get_cursor(&self, win: i64) -> LuaResult<(i64, i64)> {
+    pub fn win_get_cursor(&self, win: i64) -> LuaResult<CursorPos> {
         let pos: LuaTable = self.win_get_cursor.call(win)?;
-        Ok((pos.get(1)?, pos.get(2)?))
+        Ok(CursorPos {
+            row: pos.get(1)?,
+            col: pos.get(2)?,
+        })
     }
 
     pub fn win_set_cursor(&self, lua: &Lua, win: i64, row: i64, col: i64) -> LuaResult<()> {

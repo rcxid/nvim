@@ -52,12 +52,12 @@ pub fn collect_schemas(lua: &Lua) -> Vec<PluginSpec> {
         .unwrap_or_default()
 }
 
-fn find_item(lua: &Lua, plugin_id: &str, key: &str) -> Option<(PluginSpec, SettingItem)> {
+fn find_item(lua: &Lua, plugin_id: &str, key: &str) -> Option<SettingItem> {
     for spec in collect_schemas(lua) {
         if spec.id == plugin_id {
-            for item in spec.settings.iter().cloned() {
+            for item in spec.settings {
                 if item.key == key {
-                    return Some((spec, item));
+                    return Some(item);
                 }
             }
         }
@@ -230,7 +230,7 @@ fn get_override(lua: &Lua, plugin_id: &str, key: &str) -> Option<SettingValue> {
 
 pub fn get_value(lua: &Lua, plugin_id: &str, key: &str) -> Option<SettingValue> {
     get_override(lua, plugin_id, key)
-        .or_else(|| find_item(lua, plugin_id, key).map(|(_, item)| item.default))
+        .or_else(|| find_item(lua, plugin_id, key).map(|item| item.default))
 }
 
 pub fn set_value(
@@ -241,7 +241,7 @@ pub fn set_value(
     save: bool,
 ) -> LuaResult<()> {
     ensure_state(lua);
-    let Some((_, item)) = find_item(lua, plugin_id, key) else {
+    let Some(item) = find_item(lua, plugin_id, key) else {
         return Err(LuaError::runtime(format!(
             "nvim_core: unknown setting {plugin_id}.{key}"
         )));
@@ -285,7 +285,7 @@ impl<'a> PluginSettings<'a> {
             return val;
         }
         if let Some(default) = find_item(self.lua, self.plugin_id, key.key)
-            .and_then(|(_, item)| T::from_setting_value(item.default))
+            .and_then(|item| T::from_setting_value(item.default))
         {
             return default;
         }

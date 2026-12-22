@@ -55,6 +55,7 @@ nvim_core_types = { workspace = true }
 ## 4. 代码规范
 
 - **禁止使用递归**：所有树/图/目录遍历等逻辑统一使用显式栈（`Vec`）或循环实现，避免深层数据导致栈溢出。
+- **禁止使用 tuple 作为返回类型**：函数/方法返回值禁止使用非单元 tuple（如 `(i64, i64)`、`Option<(A, B)>`、`LuaResult<(A, B)>`），统一使用具名结构体（如 `CursorPos { row, col }`、`PanePair<T> { left, right }`）或仅返回实际需要的单值，保证调用端语义清晰。
 - **禁止使用 `.unwrap()` / `.expect()`**（含单元测试 `#[cfg(test)]`）：统一使用 `anyhow` 传递错误上下文；单元测试可直接返回 `anyhow::Result<()>`（或 `Result<(), String>`）并用 `?` 传播。
   - **静态文案**用直接求值：`.context("error msg")?`
   - **动态文案**用惰性求值：`.with_context(|| format!("failed to open {path}"))?`

@@ -50,7 +50,12 @@ struct WinRect {
     height: i64,
 }
 
-fn compute_rects(ui_w: i64, ui_h: i64, opts: &LayoutOpts) -> (WinRect, WinRect) {
+struct PanePair<T> {
+    left: T,
+    right: T,
+}
+
+fn compute_rects(ui_w: i64, ui_h: i64, opts: &LayoutOpts) -> PanePair<WinRect> {
     let eff_h = (ui_h).max(10);
     let total_w = ((ui_w as f64 * opts.width_ratio).floor() as i64)
         .max(40)
@@ -78,7 +83,7 @@ fn compute_rects(ui_w: i64, ui_h: i64, opts: &LayoutOpts) -> (WinRect, WinRect) 
         width: right_w,
         height: total_h,
     };
-    (left, right)
+    PanePair { left, right }
 }
 
 fn rect_to_cfg(lua: &Lua, rect: &WinRect, title: Option<&str>) -> LuaResult<LuaTable> {
@@ -97,7 +102,7 @@ fn rect_to_cfg(lua: &Lua, rect: &WinRect, title: Option<&str>) -> LuaResult<LuaT
     Ok(cfg)
 }
 
-fn compute_cfgs(lua: &Lua, opts: &LayoutOpts) -> LuaResult<(LuaTable, LuaTable)> {
+fn compute_cfgs(lua: &Lua, opts: &LayoutOpts) -> LuaResult<PanePair<LuaTable>> {
     let api = nvim::api(lua)?;
     let ui_w = api.get_global_int(lua, "columns")?;
     let lines = api.get_global_int(lua, "lines")?;
@@ -105,10 +110,10 @@ fn compute_cfgs(lua: &Lua, opts: &LayoutOpts) -> LuaResult<(LuaTable, LuaTable)>
     drop(api);
 
     let ui_h = (lines - cmdheight - 1).max(10);
-    let (left_rect, right_rect) = compute_rects(ui_w, ui_h, opts);
-    let left_cfg = rect_to_cfg(lua, &left_rect, opts.left_title.as_deref())?;
-    let right_cfg = rect_to_cfg(lua, &right_rect, opts.right_title.as_deref())?;
-    Ok((left_cfg, right_cfg))
+    let rects = compute_rects(ui_w, ui_h, opts);
+    let left = rect_to_cfg(lua, &rects.left, opts.left_title.as_deref())?;
+    let right = rect_to_cfg(lua, &rects.right, opts.right_title.as_deref())?;
+    Ok(PanePair { left, right })
 }
 
 fn create_scratch_buf(lua: &Lua) -> LuaResult<i64> {
@@ -130,12 +135,12 @@ pub fn open(lua: &Lua, opts_tbl: Option<LuaTable>) -> LuaResult<LuaTable> {
 
     let left_buf = create_scratch_buf(lua)?;
     let right_buf = create_scratch_buf(lua)?;
-    let (left_cfg, right_cfg) = compute_cfgs(lua, &opts)?;
+    let cfgs = compute_cfgs(lua, &opts)?;
 
     let (left_win, right_win, ns, augroup) = {
         let api = nvim::api(lua)?;
-        let lw = api.open_win(left_buf, true, &left_cfg)?;
-        let rw = api.open_win(right_buf, false, &right_cfg)?;
+        let lw = api.open_win(left_buf, true, &cfgs.left)?;
+        let rw = api.open_win(right_buf, false, &cfgs.right)?;
 
         api.set_win_option(lua, lw, "cursorline", true)?;
         api.set_win_option(lua, lw, "wrap", false)?;
@@ -235,13 +240,13 @@ pub fn open(lua: &Lua, opts_tbl: Option<LuaTable>) -> LuaResult<LuaTable> {
             if closed_resize.get() {
                 return Ok(());
             }
-            let (l_cfg, r_cfg) = compute_cfgs(lua, &opts_resize)?;
+            let cfgs = compute_cfgs(lua, &opts_resize)?;
             let api = nvim::api(lua)?;
             if api.win_is_valid(left_win)? {
-                api.win_set_config(left_win, &l_cfg)?;
+                api.win_set_config(left_win, &cfgs.left)?;
             }
             if api.win_is_valid(right_win)? {
-                api.win_set_config(right_win, &r_cfg)?;
+                api.win_set_config(right_win, &cfgs.right)?;
             }
             Ok(())
         })?,

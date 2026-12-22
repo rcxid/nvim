@@ -131,7 +131,7 @@ fn current_entry(lua: &Lua) -> LuaResult<Option<Entry>> {
         .context("settings UI is not open")
         .map_err(nvim::to_lua_err)?;
     let left_win: i64 = ui.get("left_win")?;
-    let (line, _) = nvim::api(lua)?.win_get_cursor(left_win)?;
+    let line = nvim::api(lua)?.win_get_cursor(left_win)?.row;
     let st = nvim::state_ref::<SettingsUiState>(lua)?;
     Ok(st
         .entries
@@ -285,7 +285,7 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         .map_err(nvim::to_lua_err)?;
     let left_win: i64 = ui.get("left_win")?;
     let prev_line = if preserve_cursor {
-        Some(nvim::api(lua)?.win_get_cursor(left_win)?.0)
+        Some(nvim::api(lua)?.win_get_cursor(left_win)?.row)
     } else {
         None
     };

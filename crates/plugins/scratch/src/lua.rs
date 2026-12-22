@@ -141,7 +141,7 @@ fn current_file(lua: &Lua) -> LuaResult<Option<ScratchFile>> {
         .context("scratch UI is not open")
         .map_err(nvim::to_lua_err)?;
     let left_win: i64 = ui.get("left_win")?;
-    let (line, _) = nvim::api(lua)?.win_get_cursor(left_win)?;
+    let line = nvim::api(lua)?.win_get_cursor(left_win)?.row;
     let st = nvim::state_ref::<ScratchState>(lua)?;
     Ok(st.files.get((line - 1).max(0) as usize).cloned())
 }
@@ -212,7 +212,7 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         .map_err(nvim::to_lua_err)?;
     let left_win: i64 = ui.get("left_win")?;
     let prev_line = if preserve_cursor {
-        nvim::api(lua)?.win_get_cursor(left_win)?.0
+        nvim::api(lua)?.win_get_cursor(left_win)?.row
     } else {
         1
     };

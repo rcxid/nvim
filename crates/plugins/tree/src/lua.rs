@@ -137,7 +137,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
         };
         let tail = api.fnamemodify(&root, ":t")?;
         let label = if tail.is_empty() { root.clone() } else { tail };
-        let (prev_line, _) = api.win_get_cursor(win)?;
+        let prev_line = api.win_get_cursor(win)?.row;
         let ns = match ns_opt {
             Some(n) => n,
             None => api.create_namespace("nvim_core_tree")?,
@@ -237,7 +237,7 @@ fn current_node(lua: &Lua) -> LuaResult<Option<(i64, String, bool, bool, bool)>>
         .win
         .context("tree window is not open")
         .map_err(nvim::to_lua_err)?;
-    let (line, _) = nvim::api(lua)?.win_get_cursor(win)?;
+    let line = nvim::api(lua)?.win_get_cursor(win)?.row;
     let st = nvim::state_ref::<TreeState>(lua)?;
     let Some(entry) = st.nodes.get((line - 1).max(0) as usize) else {
         return Ok(None);
