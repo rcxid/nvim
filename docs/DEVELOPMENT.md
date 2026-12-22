@@ -222,10 +222,10 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
 
 - **存储路径**：`stdpath("data")/nvim_core/scratch/`（真实磁盘文件，可跨会话保留，不污染任何项目仓库）。
 - **命名与文件类型记忆**：
-  - 新建时先弹出 `vim.ui.select` 选择文件类型（来自配置项 `file_types`，末尾附带 `+ Custom...` 选项）；
-  - 选择 `+ Custom...` 后通过 `vim.ui.input` 输入自定义扩展名（如 `sql`、`py`、`sh`，自动去前导 `.` 与空白并规范为小写）；若是新类型，**自动追加到 `file_types` 并持久化到 `settings.toml`**，下次新建自动出现在可选列表；
-  - 选好类型后输入文件名（如 `todo` 或 `test.rs`）；若留空直接回车，自动生成时间戳文件名（如 `scratch-20261221-224600.<ext>`）；若无扩展名则补上所选扩展名；
-  - 对非法路径字符与 `..` 做安全校验，防止越出 `scratch/` 目录。
+  - 新建时打开基于 `nvim_ui` 的单浮窗（`ViewLayout::vertical`：`Input` + `Menu` + `Preview`），**统一自动命名**为 `scratch-YYYYMMDD-NNNNNN.<ext>`（从 `000000` 递增），不再支持用户自定义文件名；
+  - `Input` 实时筛选配置项 `file_types`；若输入不在列表中的合法扩展名（如 `sql`、`py`、`sh`，自动去前导 `.` 与空白并规范为小写），`Menu` 顶部自动出现 `+ Create custom type: "<ext>"`；
+  - 选中并回车创建时，若是新类型则**自动追加到 `file_types` 并持久化到 `settings.toml`**，下次新建自动出现在可选列表；
+  - 底部 `Preview` 栏实时显示即将生成的文件名或非法输入错误提示。
 - **Rust 侧（`crates/scratch` & `crates/core`）**：
   - `crates/core` 的 `SettingKind` 补充 `StringList` 变体（复用已有的 `SettingValue::StringList`），以便在 TOML 中原生存储字符串数组并在 Settings UI 中通过逗号分隔编辑。
   - 声明 `plugin_spec()`，自动接入 `:NvimCoreSettings`：
@@ -241,8 +241,8 @@ IDE 左侧项目文件浏览器，延续 **Rust 目录扫描 + 薄 Lua 侧边栏
     - `delete_file(dir, path)`：校验在 `dir` 内后删除。
 - **Bridge 侧（`crates/bridge/src/scratch.rs`）**：
   - 沿用方案 A，新增 `scratch.rs` 并在 `MODULES` 注册表中追加 `scratch`（含 `schema: Some(nvim_scratch::plugin_spec)`），自动获得懒加载与 Settings Schema。
-- **Lua 侧（`lua/config/scratch.lua`）**：
-  - **快速新建**：`vim.ui.select` 选择 `file_types`（或选 `+ Custom...` 输入新类型并自动回写 `settings.toml`）→ `vim.ui.input` 输入文件名（留空则用时间戳命名）→ 调用 Rust 创建文件 → 在主编辑窗口打开（注意避开 `tree` 等侧边栏）。
+- **UI 交互（`crates/plugins/scratch/src/ui.rs`）**：
+  - **快速新建**：`ViewLayout::vertical(2)`（上方 `Input` 筛选/输入新扩展名，中间 `Menu` 选择文件格式，底部 `Preview` 实时预览自动生成的文件名 `scratch-YYYYMMDD-NNNNNN.<ext>`）→ `<CR>` 创建并打开（新扩展名自动回写 `settings.toml`）；`<C-n>/<C-p>/<Down>/<Up>` 切换选项，`<Esc>/<C-c>` 取消。
   - **列表与预览浮窗**：基于 `nvim_ui` 的 `ViewLayout::horizontal` + `Menu` + `Preview`：
     - 左侧：显示所有临时文件（文件名 + 大小/时间摘要），光标移动（`CursorMoved`）自动刷新右侧预览。
     - 右侧：实时展示当前选中文件的前 `preview_lines` 行内容（并按扩展名设置 `filetype`，享受语法高亮）。

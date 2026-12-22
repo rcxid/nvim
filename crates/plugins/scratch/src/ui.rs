@@ -7,16 +7,56 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
-    components::{MenuOpts, PreviewOpts},
+    components::{InputOpts, MenuOpts, PreviewOpts},
     layout::{Size, WinRect},
     renderer::PaneView,
 };
 
 use crate::{ScratchFile, ScratchPlugin};
 
-const CUSTOM_CHOICE: &str = "+ Custom...";
 const PANE_LIST: &str = "list";
 const PANE_PREVIEW: &str = "preview";
+const NEW_INPUT: &str = "new_input";
+const NEW_TYPES: &str = "new_types";
+const NEW_RESULT: &str = "new_result";
+
+#[derive(Debug, Clone)]
+enum TypeOption {
+    Existing(String),
+    Custom(String),
+}
+
+impl TypeOption {
+    fn ext(&self) -> &str {
+        match self {
+            Self::Existing(ext) | Self::Custom(ext) => ext,
+        }
+    }
+
+    fn is_custom(&self) -> bool {
+        matches!(self, Self::Custom(_))
+    }
+}
+
+struct NewScratchState {
+    view: Option<MountedView>,
+    options: Vec<TypeOption>,
+    selected: usize,
+    error: Option<String>,
+    closing: bool,
+}
+
+impl Default for NewScratchState {
+    fn default() -> Self {
+        Self {
+            view: None,
+            options: Vec::new(),
+            selected: 1,
+            error: None,
+            closing: false,
+        }
+    }
+}
 
 struct ScratchState {
     view: Option<MountedView>,
@@ -269,57 +309,275 @@ fn create_with_ext_inner(
     }
 }
 
-fn prompt_filename_and_open(lua: &Lua, ext: String, remember: bool) -> LuaResult<()> {
-    let today = today_local(lua)?;
-    let opts = lua.create_table_with_capacity(0, 1)?;
-    opts.set(
-        "prompt",
-        format!("Scratch name (blank = scratch-{today}-NNNNNN.{ext}): "),
-    )?;
-    let cb = lua.create_function(move |lua, input: Option<String>| {
-        let Some(name) = input else {
+fn compute_new_area(lua: &Lua) -> LuaResult<WinRect> {
+    let api = nvim::api(lua)?;
+    let ui_w = api.get_global_int(lua, "columns")?;
+    let lines = api.get_global_int(lua, "lines")?;
+    let cmdheight = api.get_global_int(lua, "cmdheight")?;
+    let ui_h = (lines - cmdheight - 1).max(10);
+    let width = 56.min((ui_w - 4).max(30));
+    let height = 16.min((ui_h - 4).max(10));
+    Ok(WinRect {
+        row: ((ui_h - height) / 2).max(0),
+        col: ((ui_w - width) / 2).max(0),
+        width,
+        height,
+    })
+}
+
+fn new_mounted_view(lua: &Lua) -> Option<MountedView> {
+    let st = nvim::state_ref::<NewScratchState>(lua).ok()?;
+    let view = st.view.clone()?;
+    drop(st);
+    view.is_open(lua).then_some(view)
+}
+
+fn close_new_inner(lua: &Lua) -> LuaResult<()> {
+    let view = {
+        let mut st = nvim::state_mut::<NewScratchState>(lua)?;
+        if st.closing {
             return Ok(());
-        };
-        if let Some(path) = create_with_ext_inner(lua, &name, &ext, remember)? {
-            close_inner(lua)?;
-            nvim::api(lua)?.open_in_editor(lua, &path, None, None)?;
         }
-        Ok(())
-    })?;
-    nvim::api(lua)?.ui_input(&opts, cb)
+        st.closing = true;
+        st.options.clear();
+        st.error = None;
+        st.selected = 1;
+        st.view.take()
+    };
+    let _ = nvim::api(lua)?.cmd("stopinsert");
+    if let Some(v) = view {
+        v.close(lua)?;
+    }
+    nvim::state_mut::<NewScratchState>(lua)?.closing = false;
+    Ok(())
+}
+
+fn render_new_result(lua: &Lua) -> LuaResult<()> {
+    let Some(view) = new_mounted_view(lua) else {
+        return Ok(());
+    };
+    let Some(preview) = view.preview(NEW_RESULT) else {
+        return Ok(());
+    };
+    let (selected_ext, error) = {
+        let st = nvim::state_ref::<NewScratchState>(lua)?;
+        let ext = st
+            .selected
+            .checked_sub(1)
+            .and_then(|idx| st.options.get(idx))
+            .map(|opt| opt.ext().to_string());
+        (ext, st.error.clone())
+    };
+
+    let first_line = if let Some(err) = error {
+        StyledLine::styled(format!("Invalid type: {err}"), "DiagnosticError")
+    } else if let Some(ext) = selected_ext {
+        let today = today_local(lua)?;
+        StyledLine::plain("File: ").push_styled(format!("scratch-{today}-NNNNNN.{ext}"), "String")
+    } else {
+        StyledLine::styled("Type a file extension (e.g. md, rs, sql)", "Comment")
+    };
+
+    let pane = PaneView::from_lines(vec![
+        first_line,
+        StyledLine::styled(
+            "Keys: <CR> create  <C-n>/<C-p> select  <Esc> close",
+            "Comment",
+        ),
+    ]);
+    preview.set_view(lua, &pane)
+}
+
+fn set_new_query(lua: &Lua, query: &str) -> LuaResult<()> {
+    let Some(view) = new_mounted_view(lua) else {
+        return Ok(());
+    };
+    let Some(menu) = view.menu(NEW_TYPES) else {
+        return Ok(());
+    };
+
+    let trimmed = query.trim();
+    let needle = trimmed.trim_start_matches('.').to_ascii_lowercase();
+    let all_types = effective_file_types(lua);
+    let mut options: Vec<TypeOption> = Vec::new();
+    let mut error = None;
+
+    if !trimmed.is_empty() {
+        match crate::normalize_ext(trimmed) {
+            Ok(ext) => {
+                let exists = all_types.iter().any(|t| t.eq_ignore_ascii_case(&ext));
+                if !exists {
+                    options.push(TypeOption::Custom(ext));
+                }
+            }
+            Err(err) => {
+                error = Some(err);
+            }
+        }
+    }
+
+    for ext in all_types {
+        if needle.is_empty() || ext.to_ascii_lowercase().contains(&needle) {
+            options.push(TypeOption::Existing(ext));
+        }
+    }
+
+    let lines: Vec<StyledLine> = if options.is_empty() {
+        vec![StyledLine::styled("(no matching file types)", "Comment")]
+    } else {
+        options
+            .iter()
+            .map(|opt| match opt {
+                TypeOption::Custom(ext) => {
+                    StyledLine::styled(format!(" + Create custom type: \"{ext}\""), "DiagnosticOk")
+                }
+                TypeOption::Existing(ext) => StyledLine::plain(format!(" {ext}")),
+            })
+            .collect()
+    };
+
+    let has_items = !options.is_empty();
+    {
+        let mut st = nvim::state_mut::<NewScratchState>(lua)?;
+        st.options = options;
+        st.selected = 1;
+        st.error = error;
+    }
+
+    menu.set_items(lua, lines, has_items.then_some(1))?;
+    render_new_result(lua)
+}
+
+fn move_new_selection(lua: &Lua, delta: isize) -> LuaResult<()> {
+    let Some(view) = new_mounted_view(lua) else {
+        return Ok(());
+    };
+    let Some(menu) = view.menu(NEW_TYPES) else {
+        return Ok(());
+    };
+    let len = nvim::state_ref::<NewScratchState>(lua)?.options.len();
+    if len == 0 {
+        return Ok(());
+    }
+    let next = menu.move_cursor(lua, delta, len)?;
+    nvim::state_mut::<NewScratchState>(lua)?.selected = next;
+    render_new_result(lua)
+}
+
+fn confirm_new_inner(lua: &Lua) -> LuaResult<()> {
+    let (selected, error) = {
+        let st = nvim::state_ref::<NewScratchState>(lua)?;
+        let opt = st
+            .selected
+            .checked_sub(1)
+            .and_then(|idx| st.options.get(idx))
+            .cloned();
+        (opt, st.error.clone())
+    };
+    if error.is_some() {
+        return Ok(());
+    }
+    let Some(opt) = selected else {
+        return Ok(());
+    };
+
+    close_new_inner(lua)?;
+    if let Some(path) = create_with_ext_inner(lua, "", opt.ext(), opt.is_custom())? {
+        close_inner(lua)?;
+        nvim::api(lua)?.open_in_editor(lua, &path, None, None)?;
+    }
+    Ok(())
 }
 
 fn new_file_inner(lua: &Lua) -> LuaResult<()> {
-    let mut options = effective_file_types(lua);
-    options.push(CUSTOM_CHOICE.to_string());
+    if new_mounted_view(lua).is_some() {
+        return close_new_inner(lua);
+    }
 
-    let opts = lua.create_table_with_capacity(0, 1)?;
-    opts.set("prompt", "Scratch file type:")?;
-    let cb = lua.create_function(|lua, choice: Option<String>| {
-        let Some(selected) = choice else {
-            return Ok(());
-        };
-        if selected == CUSTOM_CHOICE {
-            let input_opts = lua.create_table_with_capacity(0, 1)?;
-            input_opts.set("prompt", "Custom extension (e.g. sql, py, sh): ")?;
-            let ext_cb = lua.create_function(|lua, ext_input: Option<String>| {
-                let Some(raw) = ext_input else {
-                    return Ok(());
-                };
-                if raw.trim().is_empty() {
-                    return Ok(());
-                }
-                match crate::normalize_ext(&raw) {
-                    Ok(safe_ext) => prompt_filename_and_open(lua, safe_ext, true),
-                    Err(err) => nvim::api(lua)?.notify_warn(&format!("nvim_core: {err}")),
-                }
-            })?;
-            nvim::api(lua)?.ui_input(&input_opts, ext_cb)
-        } else {
-            prompt_filename_and_open(lua, selected, false)
+    let view = ViewLayout::vertical(2)
+        .child(
+            Size::Fixed(1),
+            View::input(
+                NEW_INPUT,
+                InputOpts::default()
+                    .with_title("New Scratch")
+                    .with_prompt("> "),
+            ),
+        )
+        .child(
+            Size::Fill,
+            View::menu(
+                NEW_TYPES,
+                MenuOpts::default().with_title("File Type").focus(false),
+            ),
+        )
+        .child(
+            Size::Fixed(2),
+            View::preview(NEW_RESULT, PreviewOpts::default().with_title("Result")),
+        )
+        .mount(
+            lua,
+            "NvimCoreScratchNew",
+            compute_new_area,
+            lua.create_function(|lua, ()| close_new_inner(lua))?,
+        )?;
+
+    if let Some(input) = view.input(NEW_INPUT) {
+        input.on_change(
+            lua,
+            view.augroup,
+            lua.create_function(|lua, query: String| set_new_query(lua, &query))?,
+        )?;
+        input.on_submit(
+            lua,
+            lua.create_function(|lua, _query: String| confirm_new_inner(lua))?,
+        )?;
+        input.on_cancel(lua, lua.create_function(|lua, ()| close_new_inner(lua))?)?;
+
+        for mode_key in ["i", "n"] {
+            let popup = input.popup();
+            popup.bind_keymap(
+                lua,
+                mode_key,
+                "<C-c>",
+                lua.create_function(|lua, ()| close_new_inner(lua))?,
+            )?;
+            popup.bind_keymap(
+                lua,
+                mode_key,
+                "<C-n>",
+                lua.create_function(|lua, ()| move_new_selection(lua, 1))?,
+            )?;
+            popup.bind_keymap(
+                lua,
+                mode_key,
+                "<C-p>",
+                lua.create_function(|lua, ()| move_new_selection(lua, -1))?,
+            )?;
+            popup.bind_keymap(
+                lua,
+                mode_key,
+                "<Down>",
+                lua.create_function(|lua, ()| move_new_selection(lua, 1))?,
+            )?;
+            popup.bind_keymap(
+                lua,
+                mode_key,
+                "<Up>",
+                lua.create_function(|lua, ()| move_new_selection(lua, -1))?,
+            )?;
         }
-    })?;
-    nvim::api(lua)?.ui_select(options, &opts, cb)
+    }
+
+    {
+        let mut st = nvim::state_mut::<NewScratchState>(lua)?;
+        st.view = Some(view);
+        st.options.clear();
+        st.selected = 1;
+        st.error = None;
+    }
+
+    set_new_query(lua, "")
 }
 
 fn open_selected_inner(lua: &Lua) -> LuaResult<()> {
