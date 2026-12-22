@@ -57,17 +57,9 @@ fn effective_show_hidden(lua: &Lua, override_val: Option<bool>) -> bool {
     TreePlugin::settings(lua).get(crate::keys::SHOW_HIDDEN)
 }
 
-fn effective_git_status(lua: &Lua) -> bool {
-    TreePlugin::settings(lua).get(crate::keys::GIT_STATUS)
-}
-
 fn effective_width(lua: &Lua) -> i64 {
     let n = TreePlugin::settings(lua).get(crate::keys::WIDTH);
     if n >= 18 { n.min(80) } else { 30 }
-}
-
-fn effective_auto_open(lua: &Lua) -> bool {
-    TreePlugin::settings(lua).get(crate::keys::AUTO_OPEN)
 }
 
 fn git_hl_group(status: &str) -> Option<&'static str> {
@@ -146,7 +138,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
     };
 
     let show_hidden = effective_show_hidden(lua, show_hidden_override);
-    let include_git = effective_git_status(lua);
+    let include_git = TreePlugin::settings(lua).get(crate::keys::GIT_STATUS);
     let raw_nodes = crate::build_tree(&root, &expanded_dirs, show_hidden);
     let git_map = include_git.then(|| nvim_git::repo_status(&root));
 
@@ -541,7 +533,7 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     enter_opts.set(
         "callback",
         lua.create_function(|lua, ()| {
-            if !effective_auto_open(lua) {
+            if !TreePlugin::settings(lua).get(crate::keys::AUTO_OPEN) {
                 return Ok(());
             }
             let stdin = nvim::state_ref::<TreeState>(lua)?.started_with_stdin;

@@ -2,10 +2,6 @@ use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
 use nvim_sdk::{nvim, plugin::Plugin};
 
-fn effective_pad_space(lua: &Lua) -> bool {
-    CommentPlugin::settings(lua).get(crate::keys::PAD_SPACE)
-}
-
 fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {
     let api = nvim::api(lua)?;
     let bufnr = api.get_current_buf()?;
@@ -21,7 +17,7 @@ fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {
         return Ok(());
     }
 
-    let pad_space = effective_pad_space(lua);
+    let pad_space = CommentPlugin::settings(lua).get(crate::keys::PAD_SPACE);
     let updated = crate::toggle_lines_with_options(&lines, &commentstring, pad_space);
     api.buf_set_lines(bufnr, start_idx, end_idx, false, updated)
 }

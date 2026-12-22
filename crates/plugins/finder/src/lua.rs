@@ -66,14 +66,6 @@ fn effective_preview_lines(lua: &Lua) -> usize {
     if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 
-fn effective_show_hidden(lua: &Lua) -> bool {
-    FinderPlugin::settings(lua).get(crate::keys::SHOW_HIDDEN)
-}
-
-fn effective_skip_binary(lua: &Lua) -> bool {
-    FinderPlugin::settings(lua).get(crate::keys::SKIP_BINARY)
-}
-
 fn ui_is_open(lua: &Lua) -> bool {
     let Ok(st) = nvim::state_ref::<FinderState>(lua) else {
         return false;
@@ -157,7 +149,7 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
         }
     }
 
-    let skip_binary = effective_skip_binary(lua);
+    let skip_binary = FinderPlugin::settings(lua).get(crate::keys::SKIP_BINARY);
     match crate::read_preview_with_options(&abs_path, max_lines, skip_binary) {
         Err(err) => {
             let err_lines: Vec<String> = format!("Preview error: {err}")
@@ -579,7 +571,10 @@ fn open_mode(lua: &Lua, mode: FinderMode, title: &str, root_arg: Option<String>)
         Some(r) if !r.is_empty() => r,
         _ => nvim::api(lua)?.getcwd()?,
     };
-    let all_files = crate::collect_files(&root, effective_show_hidden(lua));
+    let all_files = crate::collect_files(
+        &root,
+        FinderPlugin::settings(lua).get(crate::keys::SHOW_HIDDEN),
+    );
 
     let sf_opts = lua.create_table_with_capacity(0, 5)?;
     sf_opts.set("left_title", "Results")?;
