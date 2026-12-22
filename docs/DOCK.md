@@ -41,7 +41,7 @@ crates/plugins/dock/
     └── ui.rs      # Neovim 交互：采集 mode/branch/buf/diag/cursor、渲染字符串、处理点击回调
 ```
 
-完成后，`lua/config/statusline.lua` 简化为仅调用 `require("nvim_core").dock.setup()`（或直接由 `init.lua` 调用）。
+已直接由 `init.lua` 调用 `require("nvim_core").dock.setup()`（已移除 `lua/config/statusline.lua`）。
 
 ---
 
