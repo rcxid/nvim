@@ -71,7 +71,24 @@ local function active_win_buf()
   return win, buf
 end
 
-local function file_part(buf)
+local function truncate_left(text, max_w)
+  if max_w <= 1 then
+    return "…"
+  end
+  local len = vim.fn.strchars(text)
+  if vim.fn.strdisplaywidth(text) <= max_w then
+    return text
+  end
+  local start = math.max(0, len - (max_w - 1))
+  local tail = vim.fn.strcharpart(text, start, len - start)
+  while start < len and vim.fn.strdisplaywidth("…" .. tail) > max_w do
+    start = start + 1
+    tail = vim.fn.strcharpart(text, start, len - start)
+  end
+  return "…" .. tail
+end
+
+local function file_part(buf, max_w)
   local name = vim.api.nvim_buf_get_name(buf)
   local label
   if name == "" then
@@ -88,10 +105,20 @@ local function file_part(buf)
     table.insert(flags, "RO")
   end
 
-  if #flags > 0 then
-    return escape_statusline(label) .. " " .. table.concat(flags, " ")
+  local suffix = #flags > 0 and (" " .. table.concat(flags, " ")) or ""
+  if max_w and max_w > 0 then
+    local budget = max_w - vim.fn.strdisplaywidth(suffix)
+    if vim.fn.strdisplaywidth(label) > budget then
+      local shortened = vim.fn.pathshorten(label)
+      if vim.fn.strdisplaywidth(shortened) <= budget then
+        label = shortened
+      else
+        label = truncate_left(label, math.max(8, budget))
+      end
+    end
   end
-  return escape_statusline(label)
+
+  return escape_statusline(label) .. suffix
 end
 
 local function diagnostics_part(buf)
@@ -169,16 +196,26 @@ local function cursor_part(win, buf)
   return string.format("%d:%d  %d%%%% ", row, col + 1, pct)
 end
 
-local function tree_offset_prefix()
+local function tree_offset_width()
   local ok, core = pcall(require, "nvim_core")
   if not ok or not core.tree or not core.tree.width then
-    return ""
+    return 0
   end
   local w = core.tree.width()
-  if w <= 0 then
+  return w > 0 and w or 0
+end
+
+local function tree_offset_prefix(tree_w)
+  if tree_w <= 0 then
     return ""
   end
-  return string.rep(" ", w) .. "%#WinSeparator#│%#StatusLine#"
+  return string.rep(" ", tree_w) .. "%#WinSeparator#│%#StatusLine#"
+end
+
+local function plain_width(s)
+  -- Strip statusline highlight tags (%#...#) and unescape %% before measuring width.
+  local stripped = s:gsub("%%#[^#]*#", ""):gsub("%%%%", "%%")
+  return vim.fn.strdisplaywidth(stripped)
 end
 
 function M.render()
@@ -191,12 +228,12 @@ function M.render()
     return hl .. " [Tree] %="
   end
 
+  local tree_w = tree_offset_width()
   local mode = from_fallback and "NORMAL" or mode_label()
-  local left = { " " .. mode }
+  local left_head = { " " .. mode }
   if _cached_branch then
-    table.insert(left, escape_statusline(_cached_branch))
+    table.insert(left_head, escape_statusline(_cached_branch))
   end
-  table.insert(left, file_part(buf))
 
   local right = {}
   local diag = diagnostics_part(buf)
@@ -206,9 +243,17 @@ function M.render()
   if ft ~= "" then
     table.insert(right, escape_statusline(ft))
   end
-  table.insert(right, from_fallback and cursor_part(win, buf) or "%l:%c  %p%% ")
+  local cursor_text = from_fallback and cursor_part(win, buf) or "%l:%c  %p%% "
+  table.insert(right, cursor_text)
 
-  return tree_offset_prefix() .. table.concat(left, " │ ") .. "%=" .. table.concat(right, " │ ")
+  local right_str = table.concat(right, " │ ")
+  local head_str = table.concat(left_head, " │ ")
+  local prefix_w = tree_w > 0 and (tree_w + 1) or 0
+  -- Reserve room for ` │ ` between head and file, plus a minimum 2-column gap before right side.
+  local avail = vim.o.columns - prefix_w - plain_width(head_str) - plain_width(right_str) - 5
+  local file_str = file_part(buf, avail)
+
+  return tree_offset_prefix(tree_w) .. head_str .. " │ %<" .. file_str .. "%=" .. right_str
 end
 
 function M.setup()
