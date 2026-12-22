@@ -9,8 +9,8 @@ use nvim_sdk::nvim;
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
     components::{
-        Input, InputOpts, MenuOpts, MultiSelect, MultiSelectItem, MultiSelectOpts, NumberPicker,
-        NumberPickerOpts, PreviewOpts, viewport_rect,
+        Input, InputOpts, KeymapCapture, KeymapCaptureOpts, MenuOpts, MultiSelect, MultiSelectItem,
+        MultiSelectOpts, NumberPicker, NumberPickerOpts, PreviewOpts, viewport_rect,
     },
     layout::{Size, WinRect},
     renderer::PaneView,
@@ -408,26 +408,23 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
             Ok(())
         }
         SettingKind::Keymap { .. } => {
-            let mut default_str = format_value(&current, &item.kind);
-            if default_str == "(unbound)" {
-                default_str.clear();
-            }
-            let opts = lua.create_table_with_capacity(0, 2)?;
-            opts.set("prompt", format!("{full_id} (comma-separated): "))?;
-            opts.set("default", default_str)?;
-            let cb = lua.create_function(move |lua, input: Option<String>| {
-                if let Some(raw) = input {
-                    setting_set(
-                        lua,
-                        &plugin_id,
-                        &key,
-                        &SettingValue::StringList(parse_csv_list(&raw)),
-                    )?;
-                    render_left(lua, true)?;
-                }
-                Ok(())
+            let cur_keys = match current {
+                SettingValue::StringList(list) => list,
+                SettingValue::String(s) if !s.is_empty() => vec![s],
+                _ => Vec::new(),
+            };
+            let cb = lua.create_function(move |lua, keys: Vec<String>| {
+                setting_set(lua, &plugin_id, &key, &SettingValue::StringList(keys))?;
+                render_left(lua, true)
             })?;
-            nvim::api(lua)?.ui_input(&opts, cb)
+            let _ = KeymapCapture::open(
+                lua,
+                KeymapCaptureOpts::default()
+                    .with_title(full_id)
+                    .with_current(cur_keys),
+                cb,
+            )?;
+            Ok(())
         }
         SettingKind::StringList => {
             if let Some(options) = nvim_sdk::settings::get_options(lua, &plugin_id, &key) {
