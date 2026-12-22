@@ -140,7 +140,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
     let mut lines: Vec<StyledLine> = Vec::new();
     let mut entries: Vec<TreeNodeEntry> = Vec::new();
 
-    let root_prefix = if root_expanded { " " } else { " " };
+    let root_prefix = if root_expanded { "  " } else { "  " };
     let root_hl = git_map
         .as_ref()
         .and_then(|map| map.get(&root.replace('\\', "/")))
@@ -158,7 +158,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
 
     if root_expanded {
         for node in raw_nodes {
-            let indent_bytes = (node.depth + 1) * 2;
+            let indent_bytes = (node.depth + 1) * 2 + 1;
             let indent = " ".repeat(indent_bytes);
             let prefix = if node.is_dir {
                 if node.expanded { " " } else { " " }
