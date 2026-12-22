@@ -243,22 +243,7 @@ pub(crate) fn spawn_instance(lua: &Lua, mode: TermMode) -> LuaResult<TermInstanc
                 .manager
                 .remove_by_buf(buf);
             if let Some(inst) = removed {
-                let win = nvim::state_ref::<TermState>(lua)?.win;
-                let api = nvim::api(lua)?;
-                if let Some(w) = win {
-                    if api.win_is_valid(w).unwrap_or(false) && api.win_get_buf(w).ok() == Some(buf)
-                    {
-                        if let Some(next) = nvim::state_ref::<TermState>(lua)?.manager.active() {
-                            let next_buf = next.buf;
-                            let _ = api.win_set_buf(w, next_buf);
-                        } else {
-                            let _ = hide_inner(lua);
-                        }
-                    }
-                }
-                if api.buf_is_valid(inst.buf).unwrap_or(false) {
-                    let _ = api.cmd(&format!("silent! bwipeout! {}", inst.buf));
-                }
+                finalize_removed_instance(lua, &inst)?;
             }
             Ok(())
         })?,
@@ -307,11 +292,15 @@ fn cycle_instance(lua: &Lua, delta: isize) -> LuaResult<()> {
     Ok(())
 }
 
-fn kill_instance_now(lua: &Lua, id: u64) -> LuaResult<()> {
-    let removed = nvim::state_mut::<TermState>(lua)?.manager.remove_by_id(id);
-    let Some(inst) = removed else {
-        return Ok(());
-    };
+fn wipe_buf(lua: &Lua, buf: i64) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    if api.buf_is_valid(buf).unwrap_or(false) {
+        let _ = api.cmd(&format!("silent! bwipeout! {buf}"));
+    }
+    Ok(())
+}
+
+fn finalize_removed_instance(lua: &Lua, inst: &TermInstance) -> LuaResult<()> {
     let next_active = nvim::state_ref::<TermState>(lua)?.manager.active().cloned();
     let cur_win = current_win_valid(lua)?;
     let mode = nvim::state_ref::<TermState>(lua)?.mode;
@@ -326,10 +315,15 @@ fn kill_instance_now(lua: &Lua, id: u64) -> LuaResult<()> {
         }
     }
 
-    let api = nvim::api(lua)?;
-    if api.buf_is_valid(inst.buf).unwrap_or(false) {
-        let _ = api.cmd(&format!("silent! bwipeout! {}", inst.buf));
-    }
+    wipe_buf(lua, inst.buf)
+}
+
+fn kill_instance_now(lua: &Lua, id: u64) -> LuaResult<()> {
+    let removed = nvim::state_mut::<TermState>(lua)?.manager.remove_by_id(id);
+    let Some(inst) = removed else {
+        return Ok(());
+    };
+    finalize_removed_instance(lua, &inst)?;
     Toast::info(lua, &format!("Closed {}", inst.name))
 }
 
@@ -387,11 +381,8 @@ fn close_active_confirm(lua: &Lua) -> LuaResult<()> {
 fn close_all_inner(lua: &Lua) -> LuaResult<()> {
     let _ = hide_inner(lua);
     let drained = nvim::state_mut::<TermState>(lua)?.manager.clear();
-    let api = nvim::api(lua)?;
     for inst in drained {
-        if api.buf_is_valid(inst.buf).unwrap_or(false) {
-            let _ = api.cmd(&format!("silent! bwipeout! {}", inst.buf));
-        }
+        wipe_buf(lua, inst.buf)?;
     }
     Ok(())
 }
