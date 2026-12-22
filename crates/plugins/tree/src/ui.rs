@@ -94,10 +94,21 @@ fn root_name_inner(lua: &Lua) -> LuaResult<String> {
     if tail.is_empty() { Ok(root) } else { Ok(tail) }
 }
 
+fn define_indent_hl(lua: &Lua) -> LuaResult<()> {
+    let vim: LuaTable = lua.globals().get("vim")?;
+    let api_tbl: LuaTable = vim.get("api")?;
+    let set_hl: LuaFunction = api_tbl.get("nvim_set_hl")?;
+    let spec = lua.create_table_with_capacity(0, 1)?;
+    spec.set("fg", "#3b4048")?;
+    let _ = set_hl.call::<()>((0, "NvimCoreTreeIndentGuide", spec));
+    Ok(())
+}
+
 fn refresh_inner(lua: &Lua) -> LuaResult<()> {
     if !is_open_inner(lua)? {
         return Ok(());
     }
+    define_indent_hl(lua)?;
 
     let (win, buf, ns_opt, stored_root, root_expanded, expanded_dirs, show_hidden_override) = {
         let st = nvim::state_ref::<TreeState>(lua)?;
@@ -158,8 +169,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
 
     if root_expanded {
         for node in raw_nodes {
-            let indent_bytes = (node.depth + 1) * 2 + 1;
-            let indent = " ".repeat(indent_bytes);
+            let indent = format!(" {}", "│ ".repeat(node.depth + 1));
             let prefix = if node.is_dir {
                 if node.expanded { " " } else { " " }
             } else {
@@ -171,16 +181,17 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
                 .and_then(|status| git_hl_group(status.as_str()));
 
             let styled_line = match hl {
-                Some(group) if node.is_dir => StyledLine::plain(indent)
+                Some(group) if node.is_dir => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
                     .push_styled(prefix, "Normal")
                     .push_styled(node.name, group),
-                Some(group) => {
-                    StyledLine::plain(format!("{indent}{prefix}")).push_styled(node.name, group)
-                }
-                None if node.is_dir => StyledLine::plain(indent)
+                Some(group) => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
+                    .push_plain(prefix)
+                    .push_styled(node.name, group),
+                None if node.is_dir => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
                     .push_styled(prefix, "Normal")
                     .push_plain(node.name),
-                None => StyledLine::plain(format!("{indent}{prefix}{}", node.name)),
+                None => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
+                    .push_plain(format!("{prefix}{}", node.name)),
             };
             lines.push(styled_line);
             entries.push(TreeNodeEntry {
