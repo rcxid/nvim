@@ -69,7 +69,7 @@ fn close_floating_windows(lua: &Lua) -> LuaResult<()> {
 }
 
 fn should_auto_restore(lua: &Lua) -> LuaResult<bool> {
-    if !SessionPlugin::settings(lua).get_bool("auto_restore", true) {
+    if !SessionPlugin::settings(lua).get_bool("auto_restore") {
         return Ok(false);
     }
     ensure_state(lua);
@@ -96,9 +96,7 @@ fn delete_inner(lua: &Lua, cwd: Option<&str>) -> LuaResult<bool> {
 
 fn save_inner(lua: &Lua, force: bool, cwd: Option<&str>) -> LuaResult<bool> {
     ensure_state(lua);
-    let min_buffers = SessionPlugin::settings(lua)
-        .get_int("min_buffers", 1)
-        .max(1);
+    let min_buffers = SessionPlugin::settings(lua).get_int("min_buffers").max(1);
 
     if !force && count_real_file_buffers(lua)? < min_buffers {
         let touched = nvim::state_ref::<SessionState>(lua)?.touched_session;
@@ -219,7 +217,7 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     leave_opts.set(
         "callback",
         lua.create_function(|lua, ()| {
-            if SessionPlugin::settings(lua).get_bool("auto_save", true) {
+            if SessionPlugin::settings(lua).get_bool("auto_save") {
                 let _ = save_inner(lua, false, None)?;
             }
             Ok(())

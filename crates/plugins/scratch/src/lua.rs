@@ -79,11 +79,11 @@ fn effective_file_types(lua: &Lua) -> Vec<String> {
     if !types.is_empty() {
         return types;
     }
-    vec![settings.get_string("default_ext", "md")]
+    vec![settings.get_string("default_ext")]
 }
 
 fn effective_preview_lines(lua: &Lua) -> usize {
-    let n = ScratchPlugin::settings(lua).get_int("preview_lines", 200);
+    let n = ScratchPlugin::settings(lua).get_int("preview_lines");
     if n >= 20 { (n.min(500)) as usize } else { 200 }
 }
 

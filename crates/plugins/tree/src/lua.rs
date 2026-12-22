@@ -54,20 +54,20 @@ fn effective_show_hidden(lua: &Lua, override_val: Option<bool>) -> bool {
     if let Some(v) = override_val {
         return v;
     }
-    TreePlugin::settings(lua).get_bool("show_hidden", false)
+    TreePlugin::settings(lua).get_bool("show_hidden")
 }
 
 fn effective_git_status(lua: &Lua) -> bool {
-    TreePlugin::settings(lua).get_bool("git_status", true)
+    TreePlugin::settings(lua).get_bool("git_status")
 }
 
 fn effective_width(lua: &Lua) -> i64 {
-    let n = TreePlugin::settings(lua).get_int("width", 30);
+    let n = TreePlugin::settings(lua).get_int("width");
     if n >= 18 { n.min(80) } else { 30 }
 }
 
 fn effective_auto_open(lua: &Lua) -> bool {
-    TreePlugin::settings(lua).get_bool("auto_open", true)
+    TreePlugin::settings(lua).get_bool("auto_open")
 }
 
 fn git_hl_group(status: &str) -> Option<&'static str> {
