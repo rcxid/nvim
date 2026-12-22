@@ -337,7 +337,7 @@ pub fn compose_dock(data: &DockRenderData, cfg: &DockLayoutConfig) -> String {
     if !left.is_empty() {
         out.push_str("%#StatusLine#");
         out.push_str(&left);
-        out.push_str("%#WinSeparator#│%#StatusLine#");
+        out.push_str("%#NvimCoreDockSeparator#│%#StatusLine#");
     }
     if !info_left.is_empty() {
         out.push(' ');
@@ -349,7 +349,7 @@ pub fn compose_dock(data: &DockRenderData, cfg: &DockLayoutConfig) -> String {
         out.push(' ');
     }
     if !right.is_empty() {
-        out.push_str("%#WinSeparator#│%#StatusLine#");
+        out.push_str("%#NvimCoreDockSeparator#│%#StatusLine#");
         out.push_str(&right);
     }
     out
@@ -366,7 +366,7 @@ mod tests {
             info_right_items: vec!["mode".into(), "cursor".into(), "filetype".into()],
             right_items: vec!["terminal".into()],
             nerd_font: true,
-            separator: " │ ".into(),
+            separator: " ".into(),
             max_file_chars: 40,
         }
     }

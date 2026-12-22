@@ -56,7 +56,7 @@ crates/plugins/dock/
 | `info_right_items` | `StringList` | `["mode", "cursor", "filetype"]` | 第二区域右侧（信息区）组件列表 |
 | `right_items` | `StringList` | `["terminal"]` | 第三区域（右功能区）组件列表 |
 | `nerd_font` | `Bool` | `true` | 开启时渲染 Nerd Font 图标，关闭时回退为纯文本标签 |
-| `separator` | `String` | `" │ "` | 信息区内部组件分隔符 |
+| `separator` | `String` | `" "` | 信息区内部组件分隔符 |
 
 ---
 

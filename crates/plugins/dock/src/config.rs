@@ -73,7 +73,7 @@ pub fn plugin_spec() -> PluginSpec {
                 label: "Separator".into(),
                 description: "Separator string between info items.".into(),
                 kind: SettingKind::String,
-                default: SettingValue::String(" │ ".into()),
+                default: SettingValue::String(" ".into()),
             },
         ],
     }
