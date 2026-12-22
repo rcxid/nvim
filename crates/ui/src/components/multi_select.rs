@@ -10,10 +10,7 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::nvim;
 
 use crate::{
-    components::{
-        confirm::{hide_cursor, restore_cursor},
-        popup::{Popup, PopupOpts, viewport_rect},
-    },
+    components::popup::{Popup, PopupOpts, hide_cursor, restore_cursor, viewport_rect},
     layout::WinRect,
     renderer::PaneView,
 };
