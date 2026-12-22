@@ -372,8 +372,11 @@ fn render_new_result(lua: &Lua) -> LuaResult<()> {
     let first_line = if let Some(err) = error {
         StyledLine::styled(format!("Invalid type: {err}"), "DiagnosticError")
     } else if let Some(ext) = selected_ext {
+        let dir = scratch_dir(lua)?;
         let today = today_local(lua)?;
-        StyledLine::plain("File: ").push_styled(format!("scratch-{today}-NNNNNN.{ext}"), "String")
+        let name = crate::preview_daily_name(&dir, &ext, &today)
+            .unwrap_or_else(|_| format!("scratch-{today}-000000.{ext}"));
+        StyledLine::plain("File: ").push_styled(name, "String")
     } else {
         StyledLine::styled("Type a file extension (e.g. md, rs, sql)", "Comment")
     };

@@ -6,7 +6,7 @@ pub mod ui;
 
 pub use core::{
     ScratchFile, create_file, create_file_with_date, delete_file, list_files, normalize_ext,
-    read_preview,
+    preview_daily_name, read_preview,
 };
 
 pub use config::{PLUGIN_ID, keys, plugin_spec};

@@ -109,6 +109,14 @@ fn next_daily_name(root: &Path, date: &str, ext: &str) -> String {
     }
 }
 
+/// Preview the next auto-generated daily scratch filename (`scratch-YYYYMMDD-NNNNNN.<ext>`)
+/// without creating the file on disk.
+pub fn preview_daily_name(dir: &str, ext: &str, date_yyyymmdd: &str) -> Result<String, String> {
+    let safe_ext = normalize_ext(ext)?;
+    let date = validate_date_yyyymmdd(date_yyyymmdd);
+    Ok(next_daily_name(Path::new(dir), &date, &safe_ext))
+}
+
 /// Create a new scratch file inside `dir` using an explicit `YYYYMMDD` date string
 /// for daily sequence auto-naming (`scratch-YYYYMMDD-NNNNNN.<ext>`, starting at `000000`).
 pub fn create_file_with_date(
