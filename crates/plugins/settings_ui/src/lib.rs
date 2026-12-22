@@ -2,4 +2,15 @@
 
 pub mod ui;
 
-pub use ui::SettingsUiPlugin;
+use mlua::prelude::*;
+use nvim_sdk::plugin::Plugin;
+
+pub struct SettingsUiPlugin;
+
+impl Plugin for SettingsUiPlugin {
+    const NAME: &'static str = "settings_ui";
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        ui::build(lua)
+    }
+}

@@ -10,4 +10,20 @@ pub use core::{
 };
 
 pub use config::{PLUGIN_ID, keys, plugin_spec};
-pub use ui::FinderPlugin;
+use mlua::prelude::*;
+use nvim_core_types::settings::PluginSpec;
+use nvim_sdk::plugin::Plugin;
+
+pub struct FinderPlugin;
+
+impl Plugin for FinderPlugin {
+    const NAME: &'static str = config::PLUGIN_ID;
+
+    fn build(lua: &Lua) -> LuaResult<LuaTable> {
+        ui::build(lua)
+    }
+
+    fn schema() -> Option<PluginSpec> {
+        Some(config::plugin_spec())
+    }
+}

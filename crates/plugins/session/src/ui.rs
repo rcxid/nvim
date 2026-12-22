@@ -3,8 +3,9 @@
 use std::{fs, path::Path};
 
 use mlua::prelude::*;
-use nvim_core_types::settings::PluginSpec;
 use nvim_sdk::{nvim, plugin::Plugin};
+
+use crate::SessionPlugin;
 
 #[derive(Default)]
 struct SessionState {
@@ -323,18 +324,4 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
     tbl.set("setup", lua.create_function(|lua, ()| setup_inner(lua))?)?;
     Ok(tbl)
-}
-
-pub struct SessionPlugin;
-
-impl Plugin for SessionPlugin {
-    const NAME: &'static str = crate::PLUGIN_ID;
-
-    fn build(lua: &Lua) -> LuaResult<LuaTable> {
-        build(lua)
-    }
-
-    fn schema() -> Option<PluginSpec> {
-        Some(crate::plugin_spec())
-    }
 }

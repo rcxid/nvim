@@ -4,11 +4,10 @@ use std::path::Path;
 
 use anyhow::Context;
 use mlua::prelude::*;
-use nvim_core_types::settings::PluginSpec;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::split_float;
 
-use crate::ScratchFile;
+use crate::{ScratchFile, ScratchPlugin};
 
 const CUSTOM_CHOICE: &str = "+ Custom...";
 
@@ -576,18 +575,4 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
 
     Ok(tbl)
-}
-
-pub struct ScratchPlugin;
-
-impl Plugin for ScratchPlugin {
-    const NAME: &'static str = crate::PLUGIN_ID;
-
-    fn build(lua: &Lua) -> LuaResult<LuaTable> {
-        build(lua)
-    }
-
-    fn schema() -> Option<PluginSpec> {
-        Some(crate::plugin_spec())
-    }
 }

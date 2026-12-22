@@ -4,8 +4,9 @@ use std::collections::HashSet;
 
 use anyhow::Context;
 use mlua::prelude::*;
-use nvim_core_types::settings::PluginSpec;
 use nvim_sdk::{nvim, plugin::Plugin};
+
+use crate::TreePlugin;
 
 struct TreeNodeEntry {
     path: String,
@@ -656,18 +657,4 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set("setup", lua.create_function(|lua, ()| setup_inner(lua))?)?;
 
     Ok(tbl)
-}
-
-pub struct TreePlugin;
-
-impl Plugin for TreePlugin {
-    const NAME: &'static str = crate::PLUGIN_ID;
-
-    fn build(lua: &Lua) -> LuaResult<LuaTable> {
-        build(lua)
-    }
-
-    fn schema() -> Option<PluginSpec> {
-        Some(crate::plugin_spec())
-    }
 }
