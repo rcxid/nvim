@@ -127,8 +127,31 @@ fn render_confirm(
         StyledLine::plain(format!(" {message}")),
         StyledLine::empty(),
         buttons,
-    ]);
+    ])
+    .with_cursor_row(2);
     popup.set_view(lua, &view)
+}
+
+fn hide_cursor(lua: &Lua) -> LuaResult<Option<String>> {
+    let api = nvim::api(lua)?;
+    let prev = api.get_global_str(lua, "guicursor").ok();
+    let vim: LuaTable = lua.globals().get("vim")?;
+    let api_tbl: LuaTable = vim.get("api")?;
+    let set_hl: LuaFunction = api_tbl.get("nvim_set_hl")?;
+    let hl_opts = lua.create_table_with_capacity(0, 2)?;
+    hl_opts.set("blend", 100)?;
+    hl_opts.set("nocombine", true)?;
+    let _ = set_hl.call::<()>((0, "NvimCoreHiddenCursor", hl_opts));
+    let _ = api.set_global_option(lua, "guicursor", "a:block-NvimCoreHiddenCursor");
+    Ok(prev)
+}
+
+fn restore_cursor(lua: &Lua, prev: &Option<String>) {
+    if let Some(gc) = prev {
+        if let Ok(api) = nvim::api(lua) {
+            let _ = api.set_global_option(lua, "guicursor", gc.as_str());
+        }
+    }
 }
 
 impl Confirm {
@@ -144,6 +167,7 @@ impl Confirm {
 
         let selected = Rc::new(Cell::new(opts.default_confirm));
         let closed = Rc::new(Cell::new(false));
+        let prev_guicursor = hide_cursor(lua)?;
         let augroup =
             nvim::api(lua)?.create_augroup(lua, &format!("NvimCoreConfirm_{}", popup.buf), true)?;
 
@@ -163,6 +187,7 @@ impl Confirm {
                 if closed.replace(true) {
                     return Ok(());
                 }
+                restore_cursor(lua, &prev_guicursor);
                 if let Ok(api) = nvim::api(lua) {
                     let _ = api.del_augroup_by_id(augroup);
                 }
