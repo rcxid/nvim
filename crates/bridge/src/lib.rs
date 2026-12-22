@@ -7,6 +7,7 @@ use nvim_sdk::plugin::ModuleEntry;
 const MODULES: &[ModuleEntry] = &[
     ModuleEntry::of::<nvim_comment::CommentPlugin>(),
     ModuleEntry::of::<debug::DebugPlugin>(),
+    ModuleEntry::of::<nvim_dock::DockPlugin>(),
     ModuleEntry::of::<nvim_finder::FinderPlugin>(),
     ModuleEntry::of::<nvim_git::GitPlugin>(),
     ModuleEntry::of::<nvim_scratch::ScratchPlugin>(),
