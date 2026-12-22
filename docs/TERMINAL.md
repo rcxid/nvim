@@ -92,6 +92,15 @@ crates/plugins/terminal/
 ## 5. 依赖与边界
 
 - **遵循 `AGENTS.md`**：零递归、零 tuple 返回、零不安全 `as`、零 `.unwrap()` / `.expect()`。
-- **工作目录**：v1 默认使用 Neovim `getcwd()`；**后续 v2** 可增加配置项支持跟随当前编辑文件所在目录。
+- **工作目录**：v1 默认使用 Neovim `getcwd()`。
 - **跨平台**：macOS 实机验证；Windows / Linux 默认 shell 回退逻辑写入 `core.rs` 单元测试。
-- **不在 v1 范围**：按当前文件自动切换 cwd、终端透明度定制、终端内输出搜索。
+
+---
+
+## 6. 后续规划（v2，暂未开发）
+
+- **跟随当前文件所在目录（`cwd_mode`）**：支持 `cwd` / `current_file` 配置切换。
+- **实例重命名**：在 `picker.rs` 中支持按 `r` 重命名终端实例（如 `server` / `build` / `logs`）。
+- **发送文本 / 命令到终端**：支持将当前行或选中文本发送到活跃终端执行。
+- **透明度 / 边框定制**：对接 `Popup` 的 `winblend` 与 `border` 配置项。
+- **终端内输出搜索**：便捷搜索当前终端历史输出。
