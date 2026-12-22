@@ -1,14 +1,30 @@
 //! Left-side project file tree sidebar implemented in Rust via `crate::nvim::NvimApi`.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use anyhow::Context;
 use mlua::prelude::*;
 use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
-use nvim_ui::renderer::{PaneView, apply_pane_view};
+use nvim_ui::{
+    components::{Confirm, ConfirmOpts, Input, InputOpts, Toast},
+    renderer::{PaneView, apply_pane_view},
+};
 
 use crate::TreePlugin;
+
+struct Clipboard {
+    path: String,
+    cut: bool,
+}
+
+struct CurrentNode {
+    win: i64,
+    path: String,
+    is_dir: bool,
+    expanded: bool,
+    is_root: bool,
+}
 
 struct TreeNodeEntry {
     path: String,
@@ -25,6 +41,7 @@ struct TreeState {
     root_expanded: bool,
     expanded: HashSet<String>,
     nodes: Vec<TreeNodeEntry>,
+    clipboard: Option<Clipboard>,
     show_hidden_override: Option<bool>,
     started_with_stdin: bool,
     setup_done: bool,
@@ -40,6 +57,7 @@ impl Default for TreeState {
             root_expanded: true,
             expanded: HashSet::new(),
             nodes: Vec::new(),
+            clipboard: None,
             show_hidden_override: None,
             started_with_stdin: false,
             setup_done: false,
@@ -213,7 +231,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
     Ok(())
 }
 
-fn current_node(lua: &Lua) -> LuaResult<Option<(i64, String, bool, bool, bool)>> {
+fn current_node(lua: &Lua) -> LuaResult<Option<CurrentNode>> {
     if !is_open_inner(lua)? {
         return Ok(None);
     }
@@ -229,19 +247,216 @@ fn current_node(lua: &Lua) -> LuaResult<Option<(i64, String, bool, bool, bool)>>
     let Some(entry) = st.nodes.get(idx) else {
         return Ok(None);
     };
-    Ok(Some((
+    Ok(Some(CurrentNode {
         win,
-        entry.path.clone(),
-        entry.is_dir,
-        entry.expanded,
-        entry.is_root,
-    )))
+        path: entry.path.clone(),
+        is_dir: entry.is_dir,
+        expanded: entry.expanded,
+        is_root: entry.is_root,
+    }))
+}
+
+fn target_dir_for(node: &CurrentNode) -> String {
+    if node.is_dir || node.is_root {
+        return node.path.clone();
+    }
+    Path::new(&node.path)
+        .parent()
+        .map_or_else(|| node.path.clone(), |p| p.to_string_lossy().to_string())
+}
+
+fn base_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().to_string())
+}
+
+fn create_inner(lua: &Lua) -> LuaResult<()> {
+    let Some(node) = current_node(lua)? else {
+        return Ok(());
+    };
+    let parent_dir = target_dir_for(&node);
+    let cb = lua.create_function(move |lua, raw: String| {
+        if raw.trim().is_empty() {
+            return Ok(());
+        }
+        match crate::core::create_entry(Path::new(&parent_dir), &raw) {
+            Ok(created) => {
+                {
+                    let mut st = nvim::state_mut::<TreeState>(lua)?;
+                    st.expanded.insert(parent_dir.clone());
+                }
+                refresh_inner(lua)?;
+                Toast::success(
+                    lua,
+                    &format!("Created {}", base_name(&created.to_string_lossy())),
+                )
+            }
+            Err(err) => Toast::warn(lua, &format!("Create failed: {err}")),
+        }
+    })?;
+    let _ = Input::prompt(
+        lua,
+        InputOpts::default()
+            .with_title("New File / Dir (end with /)")
+            .with_prompt("> "),
+        cb,
+    )?;
+    Ok(())
+}
+
+fn rename_inner(lua: &Lua) -> LuaResult<()> {
+    let Some(node) = current_node(lua)? else {
+        return Ok(());
+    };
+    if node.is_root {
+        return Toast::warn(lua, "Cannot rename root directory");
+    }
+    let old_path = node.path.clone();
+    let old_name = base_name(&old_path);
+    let cb = lua.create_function(move |lua, raw: String| {
+        if raw.trim().is_empty() || raw.trim() == old_name {
+            return Ok(());
+        }
+        match crate::core::rename_entry(Path::new(&old_path), &raw) {
+            Ok(new_path) => {
+                refresh_inner(lua)?;
+                Toast::success(
+                    lua,
+                    &format!("Renamed to {}", base_name(&new_path.to_string_lossy())),
+                )
+            }
+            Err(err) => Toast::warn(lua, &format!("Rename failed: {err}")),
+        }
+    })?;
+    let _ = Input::prompt(
+        lua,
+        InputOpts::default()
+            .with_title("Rename")
+            .with_prompt("> ")
+            .with_default(base_name(&node.path)),
+        cb,
+    )?;
+    Ok(())
+}
+
+fn delete_inner(lua: &Lua) -> LuaResult<()> {
+    let Some(node) = current_node(lua)? else {
+        return Ok(());
+    };
+    if node.is_root {
+        return Toast::warn(lua, "Cannot delete root directory");
+    }
+    let path = node.path;
+    let name = base_name(&path);
+    let name_for_cb = name.clone();
+    let kind_label = if node.is_dir { "directory" } else { "file" };
+    let on_confirm =
+        lua.create_function(
+            move |lua, ()| match crate::core::delete_entry(Path::new(&path)) {
+                Ok(()) => {
+                    let _ = nvim::api(lua)?.cmd("redrawtabline");
+                    refresh_inner(lua)?;
+                    Toast::info(lua, &format!("Deleted {name_for_cb}"))
+                }
+                Err(err) => Toast::warn(lua, &format!("Delete failed: {err}")),
+            },
+        )?;
+    Confirm::open(
+        lua,
+        ConfirmOpts::default()
+            .with_title("Delete")
+            .with_message(format!("Delete {kind_label} \"{name}\"?"))
+            .with_confirm_label("Delete")
+            .with_cancel_label("Cancel"),
+        on_confirm,
+    )?;
+    Ok(())
+}
+
+fn copy_inner(lua: &Lua) -> LuaResult<()> {
+    let Some(node) = current_node(lua)? else {
+        return Ok(());
+    };
+    if node.is_root {
+        return Toast::warn(lua, "Cannot copy root directory");
+    }
+    let name = base_name(&node.path);
+    nvim::state_mut::<TreeState>(lua)?.clipboard = Some(Clipboard {
+        path: node.path,
+        cut: false,
+    });
+    Toast::info(lua, &format!("Copied {name}"))
+}
+
+fn cut_inner(lua: &Lua) -> LuaResult<()> {
+    let Some(node) = current_node(lua)? else {
+        return Ok(());
+    };
+    if node.is_root {
+        return Toast::warn(lua, "Cannot cut root directory");
+    }
+    let name = base_name(&node.path);
+    nvim::state_mut::<TreeState>(lua)?.clipboard = Some(Clipboard {
+        path: node.path,
+        cut: true,
+    });
+    Toast::info(lua, &format!("Cut {name}"))
+}
+
+fn paste_inner(lua: &Lua) -> LuaResult<()> {
+    let Some(node) = current_node(lua)? else {
+        return Ok(());
+    };
+    let clip = {
+        let st = nvim::state_ref::<TreeState>(lua)?;
+        st.clipboard.as_ref().map(|c| (c.path.clone(), c.cut))
+    };
+    let Some((src, is_cut)) = clip else {
+        return Toast::info(lua, "Clipboard is empty");
+    };
+    let dest_dir = target_dir_for(&node);
+    let result = if is_cut {
+        crate::core::move_entry(Path::new(&src), Path::new(&dest_dir))
+    } else {
+        crate::core::copy_entry(Path::new(&src), Path::new(&dest_dir))
+    };
+    match result {
+        Ok(dest) => {
+            let mut st = nvim::state_mut::<TreeState>(lua)?;
+            if is_cut {
+                st.clipboard = None;
+            }
+            st.expanded.insert(dest_dir);
+            drop(st);
+            refresh_inner(lua)?;
+            let verb = if is_cut { "Moved" } else { "Copied" };
+            Toast::success(
+                lua,
+                &format!("{verb} {}", base_name(&dest.to_string_lossy())),
+            )
+        }
+        Err(err) => Toast::warn(lua, &format!("Paste failed: {err}")),
+    }
+}
+
+fn yank_path_inner(lua: &Lua) -> LuaResult<()> {
+    let Some(node) = current_node(lua)? else {
+        return Ok(());
+    };
+    let vim: LuaTable = lua.globals().get("vim")?;
+    let fn_tbl: LuaTable = vim.get("fn")?;
+    let setreg: LuaFunction = fn_tbl.get("setreg")?;
+    let _ = setreg.call::<()>(("+", node.path.as_str()));
+    let _ = setreg.call::<()>(("\"", node.path.as_str()));
+    Toast::info(lua, &format!("Yanked {}", base_name(&node.path)))
 }
 
 fn activate_inner(lua: &Lua) -> LuaResult<()> {
-    let Some((tree_win, path, is_dir, _expanded, is_root)) = current_node(lua)? else {
+    let Some(node) = current_node(lua)? else {
         return Ok(());
     };
+    let (tree_win, path, is_dir, is_root) = (node.win, node.path, node.is_dir, node.is_root);
 
     if is_root {
         {
@@ -278,9 +493,16 @@ fn activate_inner(lua: &Lua) -> LuaResult<()> {
 }
 
 fn collapse_or_parent_inner(lua: &Lua) -> LuaResult<()> {
-    let Some((win, path, is_dir, expanded, is_root)) = current_node(lua)? else {
+    let Some(node) = current_node(lua)? else {
         return Ok(());
     };
+    let (win, path, is_dir, expanded, is_root) = (
+        node.win,
+        node.path,
+        node.is_dir,
+        node.expanded,
+        node.is_root,
+    );
 
     if is_root {
         if expanded {
@@ -422,6 +644,48 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
             "n",
             "R",
             lua.create_function(|lua, ()| refresh_inner(lua))?,
+            &map_opts,
+        )?;
+        api.keymap_set(
+            "n",
+            "a",
+            lua.create_function(|lua, ()| create_inner(lua))?,
+            &map_opts,
+        )?;
+        api.keymap_set(
+            "n",
+            "r",
+            lua.create_function(|lua, ()| rename_inner(lua))?,
+            &map_opts,
+        )?;
+        api.keymap_set(
+            "n",
+            "d",
+            lua.create_function(|lua, ()| delete_inner(lua))?,
+            &map_opts,
+        )?;
+        api.keymap_set(
+            "n",
+            "y",
+            lua.create_function(|lua, ()| copy_inner(lua))?,
+            &map_opts,
+        )?;
+        api.keymap_set(
+            "n",
+            "x",
+            lua.create_function(|lua, ()| cut_inner(lua))?,
+            &map_opts,
+        )?;
+        api.keymap_set(
+            "n",
+            "p",
+            lua.create_function(|lua, ()| paste_inner(lua))?,
+            &map_opts,
+        )?;
+        api.keymap_set(
+            "n",
+            "Y",
+            lua.create_function(|lua, ()| yank_path_inner(lua))?,
             &map_opts,
         )?;
         api.keymap_set(
