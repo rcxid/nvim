@@ -591,9 +591,64 @@ fn open_selected_inner(lua: &Lua) -> LuaResult<()> {
     nvim::api(lua)?.open_in_editor(lua, &file.path, None, None)
 }
 
+struct OpenBufs {
+    bufs: Vec<i64>,
+    has_modified: bool,
+}
+
+fn find_open_bufs(lua: &Lua, target: &str) -> LuaResult<OpenBufs> {
+    let api = nvim::api(lua)?;
+    let target_canon = std::fs::canonicalize(target).ok();
+    let mut bufs = Vec::new();
+    let mut has_modified = false;
+
+    for buf in api.list_bufs()? {
+        if !api.buf_is_valid(buf).unwrap_or(false) {
+            continue;
+        }
+        let name = api.buf_get_name(buf)?;
+        if name.is_empty() {
+            continue;
+        }
+        let is_match = match (&target_canon, std::fs::canonicalize(&name).ok()) {
+            (Some(t), Some(n)) => t == &n,
+            _ => name == target,
+        };
+        if is_match {
+            bufs.push(buf);
+            if api
+                .get_buf_option_bool(lua, buf, "modified")
+                .unwrap_or(false)
+            {
+                has_modified = true;
+            }
+        }
+    }
+    Ok(OpenBufs { bufs, has_modified })
+}
+
+fn wipe_file_buffers(lua: &Lua, target: &str) -> LuaResult<()> {
+    let open = find_open_bufs(lua, target)?;
+    if open.bufs.is_empty() {
+        return Ok(());
+    }
+    let api = nvim::api(lua)?;
+    for buf in open.bufs {
+        let _ = api.cmd(&format!("silent! bwipeout! {buf}"));
+    }
+    let _ = api.cmd("redrawtabline");
+    Ok(())
+}
+
 fn delete_selected_inner(lua: &Lua) -> LuaResult<()> {
     let Some(file) = current_file(lua)? else {
         return Ok(());
+    };
+    let open = find_open_bufs(lua, &file.path)?;
+    let message = if open.has_modified {
+        format!("Delete {} (unsaved changes)?", file.name)
+    } else {
+        format!("Delete {}?", file.name)
     };
     let target = file.path;
     let on_confirm = lua.create_function(move |lua, ()| {
@@ -602,13 +657,14 @@ fn delete_selected_inner(lua: &Lua) -> LuaResult<()> {
             nvim::api(lua)?.notify_warn(&format!("nvim_core: {err}"))?;
             return Ok(());
         }
+        wipe_file_buffers(lua, &target)?;
         render_list(lua, true)
     })?;
     Confirm::open(
         lua,
         ConfirmOpts::default()
             .with_title("Delete Scratch")
-            .with_message(format!("Delete {}?", file.name))
+            .with_message(message)
             .with_confirm_label("Delete")
             .with_cancel_label("Cancel"),
         on_confirm,
