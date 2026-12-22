@@ -1,7 +1,7 @@
 //! Unified plugin contract and zero-overhead static registry entry.
 
 use mlua::prelude::*;
-use nvim_core_types::settings::PluginSpec;
+use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
 
 /// Unified contract implemented by every `nvim_core` module/plugin.
 pub trait Plugin {
@@ -11,6 +11,10 @@ pub trait Plugin {
 
     fn schema() -> Option<PluginSpec> {
         None
+    }
+
+    fn dock_items() -> Vec<DockItemSpec> {
+        Vec::new()
     }
 
     fn settings(lua: &Lua) -> crate::settings::PluginSettings<'_> {
@@ -23,6 +27,7 @@ pub struct ModuleEntry {
     pub name: &'static str,
     pub build: fn(&Lua) -> LuaResult<LuaTable>,
     pub schema: fn() -> Option<PluginSpec>,
+    pub dock_items: fn() -> Vec<DockItemSpec>,
 }
 
 impl ModuleEntry {
@@ -31,6 +36,7 @@ impl ModuleEntry {
             name: P::NAME,
             build: P::build,
             schema: P::schema,
+            dock_items: P::dock_items,
         }
     }
 }

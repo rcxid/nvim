@@ -11,7 +11,7 @@ pub use core::{
 
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
-use nvim_core_types::settings::PluginSpec;
+use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
 use nvim_sdk::plugin::Plugin;
 
 pub struct FinderPlugin;
@@ -25,5 +25,15 @@ impl Plugin for FinderPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn dock_items() -> Vec<DockItemSpec> {
+        vec![DockItemSpec::action(
+            "finder",
+            "󰍉",
+            "[Find]",
+            config::PLUGIN_ID,
+            "find_files",
+        )]
     }
 }

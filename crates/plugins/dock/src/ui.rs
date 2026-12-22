@@ -1,6 +1,7 @@
 //! Neovim integration for the configurable Zed-inspired `dock` plugin.
 
 use mlua::prelude::*;
+use nvim_core_types::dock::DockItemKind;
 use nvim_sdk::{nvim, plugin::Plugin};
 
 use crate::{
@@ -403,7 +404,8 @@ fn render_inner(lua: &Lua) -> LuaResult<String> {
         cursor_text,
         active_actions,
     };
-    Ok(compose_dock(&data, &cfg))
+    let registry = nvim_sdk::dock::items(lua)?;
+    Ok(compose_dock(&registry, &data, &cfg))
 }
 
 fn invoke_plugin_fn(lua: &Lua, plugin_name: &str, fn_name: &str) -> LuaResult<()> {
@@ -481,25 +483,16 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         "refresh_branch",
         lua.create_function(|lua, ()| refresh_branch(lua))?,
     )?;
-    tbl.set(
-        "click_tree",
-        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "tree", "toggle"))?,
-    )?;
-    tbl.set(
-        "click_terminal",
-        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "terminal", "toggle"))?,
-    )?;
-    tbl.set(
-        "click_finder",
-        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "finder", "find_files"))?,
-    )?;
-    tbl.set(
-        "click_scratch",
-        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "scratch", "toggle_list"))?,
-    )?;
-    tbl.set(
-        "click_settings",
-        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "settings_ui", "toggle"))?,
-    )?;
+    // Dynamically expose a click handler for every plugin-registered Action item.
+    for item in nvim_sdk::dock::items(lua)? {
+        if item.kind == DockItemKind::Action && !item.plugin.is_empty() && !item.action.is_empty() {
+            let plugin = item.plugin;
+            let action = item.action;
+            tbl.set(
+                format!("click_{}", item.id),
+                lua.create_function(move |lua, ()| invoke_plugin_fn(lua, plugin, action))?,
+            )?;
+        }
+    }
     Ok(tbl)
 }

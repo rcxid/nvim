@@ -8,7 +8,7 @@ pub use core::{TreeNode, build_tree};
 
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
-use nvim_core_types::settings::PluginSpec;
+use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
 use nvim_sdk::plugin::Plugin;
 
 pub struct TreePlugin;
@@ -22,5 +22,15 @@ impl Plugin for TreePlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn dock_items() -> Vec<DockItemSpec> {
+        vec![DockItemSpec::action(
+            "tree",
+            "󰙅",
+            "[Tree]",
+            config::PLUGIN_ID,
+            "toggle",
+        )]
     }
 }

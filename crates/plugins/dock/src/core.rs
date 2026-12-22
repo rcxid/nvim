@@ -1,94 +1,10 @@
-//! Pure Rust registry, formatting, and truncation logic for `dock` (zero `mlua`).
+//! Pure Rust formatting, truncation, and layout assembly for `dock` (zero `mlua`).
 
-/// Category of an item registered for display inside the dock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DockItemKind {
-    Action,
-    Info,
-}
+use nvim_core_types::dock::{DockItemKind, DockItemSpec};
 
-/// Declarative descriptor for a built-in dock item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DockItemSpec {
-    pub id: &'static str,
-    pub kind: DockItemKind,
-    pub icon: &'static str,
-    pub text: &'static str,
-}
-
-/// Built-in dock items available for placement in any slot.
-pub const BUILTIN_ITEMS: &[DockItemSpec] = &[
-    DockItemSpec {
-        id: "tree",
-        kind: DockItemKind::Action,
-        icon: "󰙅",
-        text: "[Tree]",
-    },
-    DockItemSpec {
-        id: "terminal",
-        kind: DockItemKind::Action,
-        icon: "",
-        text: "[Term]",
-    },
-    DockItemSpec {
-        id: "finder",
-        kind: DockItemKind::Action,
-        icon: "󰍉",
-        text: "[Find]",
-    },
-    DockItemSpec {
-        id: "scratch",
-        kind: DockItemKind::Action,
-        icon: "󱓧",
-        text: "[Scratch]",
-    },
-    DockItemSpec {
-        id: "settings",
-        kind: DockItemKind::Action,
-        icon: "󰒓",
-        text: "[Config]",
-    },
-    DockItemSpec {
-        id: "mode",
-        kind: DockItemKind::Info,
-        icon: "",
-        text: "mode",
-    },
-    DockItemSpec {
-        id: "branch",
-        kind: DockItemKind::Info,
-        icon: "",
-        text: "branch",
-    },
-    DockItemSpec {
-        id: "file",
-        kind: DockItemKind::Info,
-        icon: "",
-        text: "file",
-    },
-    DockItemSpec {
-        id: "diagnostics",
-        kind: DockItemKind::Info,
-        icon: "",
-        text: "diagnostics",
-    },
-    DockItemSpec {
-        id: "filetype",
-        kind: DockItemKind::Info,
-        icon: "",
-        text: "filetype",
-    },
-    DockItemSpec {
-        id: "cursor",
-        kind: DockItemKind::Info,
-        icon: "",
-        text: "cursor",
-    },
-];
-
-/// Look up a built-in dock item by identifier.
-pub fn find_item(id: &str) -> Option<&'static DockItemSpec> {
-    BUILTIN_ITEMS.iter().find(|spec| spec.id == id)
+/// Look up a dock item by identifier inside `registry`.
+pub fn find_item<'a>(registry: &'a [DockItemSpec], id: &str) -> Option<&'a DockItemSpec> {
+    registry.iter().find(|spec| spec.id == id)
 }
 
 /// Escape literal `%` characters so Neovim does not interpret them as statusline directives.
@@ -329,6 +245,7 @@ fn render_info_item(spec: &DockItemSpec, data: &DockRenderData, cfg: &DockLayout
 }
 
 fn render_slot(
+    registry: &[DockItemSpec],
     items: &[String],
     data: &DockRenderData,
     cfg: &DockLayoutConfig,
@@ -336,7 +253,7 @@ fn render_slot(
 ) -> String {
     let mut rendered = Vec::new();
     for id in items {
-        let Some(spec) = find_item(id.as_str()) else {
+        let Some(spec) = find_item(registry, id.as_str()) else {
             continue;
         };
         let chunk = match spec.kind {
@@ -354,11 +271,15 @@ fn render_slot(
 }
 
 /// Assemble the final Neovim statusline string across all 4 configured slots.
-pub fn compose_dock(data: &DockRenderData, cfg: &DockLayoutConfig) -> String {
-    let left = render_slot(&cfg.left_items, data, cfg, "");
-    let info_left = render_slot(&cfg.info_left_items, data, cfg, &cfg.separator);
-    let info_right = render_slot(&cfg.info_right_items, data, cfg, &cfg.separator);
-    let right = render_slot(&cfg.right_items, data, cfg, "");
+pub fn compose_dock(
+    registry: &[DockItemSpec],
+    data: &DockRenderData,
+    cfg: &DockLayoutConfig,
+) -> String {
+    let left = render_slot(registry, &cfg.left_items, data, cfg, "");
+    let info_left = render_slot(registry, &cfg.info_left_items, data, cfg, &cfg.separator);
+    let info_right = render_slot(registry, &cfg.info_right_items, data, cfg, &cfg.separator);
+    let right = render_slot(registry, &cfg.right_items, data, cfg, "");
 
     let mut out = String::new();
     if !left.is_empty() {
@@ -385,6 +306,19 @@ pub fn compose_dock(data: &DockRenderData, cfg: &DockLayoutConfig) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_registry() -> Vec<DockItemSpec> {
+        vec![
+            DockItemSpec::action("tree", "󰙅", "[Tree]", "tree", "toggle"),
+            DockItemSpec::action("terminal", "", "[Term]", "terminal", "toggle"),
+            DockItemSpec::info("mode", "", "mode"),
+            DockItemSpec::info("branch", "", "branch"),
+            DockItemSpec::info("file", "", "file"),
+            DockItemSpec::info("diagnostics", "", "diagnostics"),
+            DockItemSpec::info("filetype", "", "filetype"),
+            DockItemSpec::info("cursor", "", "cursor"),
+        ]
+    }
 
     fn default_cfg() -> DockLayoutConfig {
         DockLayoutConfig {
@@ -431,7 +365,7 @@ mod tests {
             cursor_text: "10:2 50%".into(),
             active_actions: vec!["tree".into()],
         };
-        let out = compose_dock(&data, &cfg);
+        let out = compose_dock(&test_registry(), &data, &cfg);
         assert!(out.contains("click_tree"));
         assert!(out.contains("NvimCoreDockActionActive"));
         assert!(out.contains("click_terminal"));
@@ -461,7 +395,7 @@ mod tests {
             cursor_text: "1:1 100%".into(),
             active_actions: Vec::new(),
         };
-        let out = compose_dock(&data, &cfg);
+        let out = compose_dock(&test_registry(), &data, &cfg);
         assert!(out.contains("[Tree]"));
         assert!(!out.contains("click_terminal"));
         assert!(out.contains("NvimCoreDockModeInsert"));

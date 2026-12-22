@@ -6,7 +6,7 @@ pub mod ui;
 
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
-use nvim_core_types::settings::PluginSpec;
+use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
 use nvim_sdk::plugin::Plugin;
 
 pub struct DockPlugin;
@@ -20,5 +20,16 @@ impl Plugin for DockPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn dock_items() -> Vec<DockItemSpec> {
+        vec![
+            DockItemSpec::info("mode", "", "mode"),
+            DockItemSpec::info("branch", "", "branch"),
+            DockItemSpec::info("file", "", "file"),
+            DockItemSpec::info("diagnostics", "", "diagnostics"),
+            DockItemSpec::info("filetype", "", "filetype"),
+            DockItemSpec::info("cursor", "", "cursor"),
+        ]
     }
 }

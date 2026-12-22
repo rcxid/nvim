@@ -26,6 +26,12 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
         .collect();
     nvim_sdk::settings::register_schemas(lua, schemas)?;
 
+    let dock_items = MODULES
+        .iter()
+        .flat_map(|entry| (entry.dock_items)())
+        .collect();
+    nvim_sdk::dock::register_items(lua, dock_items)?;
+
     let exports = lua.create_table()?;
     exports.set("version", nvim_core_types::version())?;
     exports.set(

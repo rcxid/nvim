@@ -113,7 +113,6 @@ crates/plugins/dock/
 
 ## 7. 后续规划（v2，暂未开发）
 
-- **插件自注册 hook**：在 `nvim_sdk::plugin::Plugin` 增加可选方法 `fn dock_items() -> Vec<DockItemSpec>`，让任意业务插件像 `schema()` 一样自动向 `dock` 声明可用按钮与信息项。
-- **更多功能按钮**：`finder`、`git`、`scratch`、`settings` 等一键点击入口。
-- **激活态指示**：`tree` / `terminal` 打开时图标高亮反馈。
 - **Settings UI 增强**：在 `:NvimCoreSettings` 中支持直观勾选和调整 `left_items` / `info_left_items` / `info_right_items` / `right_items` 顺序。
+
+> 注：插件自注册 hook（`Plugin::dock_items()` + `nvim_sdk::dock` 运行时注册表）、常用功能按钮（`finder` / `scratch` / `settings`）与激活态高亮均已实现。
