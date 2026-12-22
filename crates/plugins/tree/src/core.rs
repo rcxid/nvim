@@ -144,4 +144,60 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         Ok(())
     }
+
+    #[test]
+    fn file_icon_matches_exact_names_extensions_and_fallback() {
+        assert_eq!(file_icon("Cargo.toml"), "");
+        assert_eq!(file_icon("init.lua"), "");
+        assert_eq!(file_icon("README.md"), "󰍔");
+        assert_eq!(file_icon(".gitignore"), "");
+        assert_eq!(file_icon("unknown.xyz"), "󰈔");
+        assert_eq!(file_icon("NOEXT"), "󰈔");
+    }
+}
+
+/// Return a Nerd Font icon for `name` based on exact filename or extension.
+/// Falls back to a generic file icon when unrecognized.
+pub fn file_icon(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "cargo.toml" | "cargo.lock" => return "",
+        "makefile" | "cmakelists.txt" => return "",
+        "dockerfile" => return "󰡨",
+        ".gitignore" | ".gitattributes" | ".gitmodules" => return "",
+        "license" | "license.md" | "license.txt" => return "󰿃",
+        "readme.md" | "readme.txt" => return "󰍔",
+        _ => {}
+    }
+
+    let Some(ext) = Path::new(&lower).extension().and_then(|e| e.to_str()) else {
+        return "󰈔";
+    };
+    match ext {
+        "rs" => "",
+        "lua" => "",
+        "py" => "",
+        "js" | "mjs" | "cjs" => "",
+        "ts" | "mts" | "cts" => "",
+        "jsx" | "tsx" => "",
+        "go" => "",
+        "c" | "h" => "",
+        "cpp" | "cc" | "cxx" | "hpp" => "",
+        "java" => "",
+        "json" | "jsonc" => "",
+        "toml" => "",
+        "yaml" | "yml" => "",
+        "md" | "markdown" => "",
+        "sh" | "bash" | "zsh" | "fish" => "",
+        "html" | "htm" => "",
+        "css" | "scss" | "sass" => "",
+        "sql" => "",
+        "xml" | "svg" => "󰗀",
+        "txt" => "",
+        "log" => "",
+        "lock" => "",
+        "zip" | "tar" | "gz" | "7z" => "",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "ico" => "",
+        _ => "󰈔",
+    }
 }

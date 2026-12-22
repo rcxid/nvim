@@ -171,9 +171,13 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
         for node in raw_nodes {
             let indent = format!(" {}", "│ ".repeat(node.depth + 1));
             let prefix = if node.is_dir {
-                if node.expanded { " " } else { " " }
+                if node.expanded {
+                    " ".to_string()
+                } else {
+                    " ".to_string()
+                }
             } else {
-                "  "
+                format!("{} ", crate::core::file_icon(&node.name))
             };
             let hl = git_map
                 .as_ref()
@@ -181,17 +185,12 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
                 .and_then(|status| git_hl_group(status.as_str()));
 
             let styled_line = match hl {
-                Some(group) if node.is_dir => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
+                Some(group) => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
                     .push_styled(prefix, "Normal")
                     .push_styled(node.name, group),
-                Some(group) => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
-                    .push_plain(prefix)
-                    .push_styled(node.name, group),
-                None if node.is_dir => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
+                None => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
                     .push_styled(prefix, "Normal")
                     .push_plain(node.name),
-                None => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
-                    .push_plain(format!("{prefix}{}", node.name)),
             };
             lines.push(styled_line);
             entries.push(TreeNodeEntry {
