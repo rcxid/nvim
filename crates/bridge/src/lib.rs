@@ -26,11 +26,45 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
         .collect();
     nvim_sdk::settings::register_schemas(lua, schemas)?;
 
-    let dock_items = MODULES
+    let dock_items: Vec<nvim_core_types::dock::DockItemSpec> = MODULES
         .iter()
         .flat_map(|entry| (entry.dock_items)())
         .collect();
+    let dock_action_ids: Vec<String> = dock_items
+        .iter()
+        .filter(|it| it.kind == nvim_core_types::dock::DockItemKind::Action)
+        .map(|it| it.id.to_string())
+        .collect();
+    let dock_info_ids: Vec<String> = dock_items
+        .iter()
+        .filter(|it| it.kind == nvim_core_types::dock::DockItemKind::Info)
+        .map(|it| it.id.to_string())
+        .collect();
     nvim_sdk::dock::register_items(lua, dock_items)?;
+    nvim_sdk::settings::register_options(
+        lua,
+        nvim_dock::PLUGIN_ID,
+        nvim_dock::keys::LEFT_ITEMS.key,
+        dock_action_ids.clone(),
+    )?;
+    nvim_sdk::settings::register_options(
+        lua,
+        nvim_dock::PLUGIN_ID,
+        nvim_dock::keys::RIGHT_ITEMS.key,
+        dock_action_ids,
+    )?;
+    nvim_sdk::settings::register_options(
+        lua,
+        nvim_dock::PLUGIN_ID,
+        nvim_dock::keys::INFO_LEFT_ITEMS.key,
+        dock_info_ids.clone(),
+    )?;
+    nvim_sdk::settings::register_options(
+        lua,
+        nvim_dock::PLUGIN_ID,
+        nvim_dock::keys::INFO_RIGHT_ITEMS.key,
+        dock_info_ids,
+    )?;
 
     let exports = lua.create_table()?;
     exports.set("version", nvim_core_types::version())?;

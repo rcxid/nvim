@@ -29,6 +29,7 @@ struct BoundKeymap {
 struct SettingsState {
     schemas: Vec<PluginSpec>,
     overrides: HashMap<String, HashMap<String, SettingValue>>,
+    options: HashMap<String, Vec<String>>,
     actions: HashMap<String, LuaFunction>,
     bound_keymaps: Vec<BoundKeymap>,
 }
@@ -38,6 +39,24 @@ pub fn register_schemas(lua: &Lua, schemas: Vec<PluginSpec>) -> LuaResult<()> {
     let mut st = nvim::state_mut::<SettingsState>(lua)?;
     st.schemas = schemas;
     Ok(())
+}
+
+/// Register dynamic candidate options for a `StringList` setting (e.g. plugin-populated lists).
+pub fn register_options(
+    lua: &Lua,
+    plugin_id: &str,
+    key: &str,
+    options: Vec<String>,
+) -> LuaResult<()> {
+    let mut st = nvim::state_mut::<SettingsState>(lua)?;
+    st.options.insert(format!("{plugin_id}.{key}"), options);
+    Ok(())
+}
+
+/// Return dynamic candidate options registered for `plugin_id.key`, if any.
+pub fn get_options(lua: &Lua, plugin_id: &str, key: &str) -> Option<Vec<String>> {
+    let st = nvim::state_ref::<SettingsState>(lua).ok()?;
+    st.options.get(&format!("{plugin_id}.{key}")).cloned()
 }
 
 pub fn collect_schemas(lua: &Lua) -> Vec<PluginSpec> {

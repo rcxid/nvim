@@ -2,7 +2,6 @@
 
 use mlua::prelude::*;
 use nvim_core_types::{
-    dock::DockItemKind,
     render::{Span, StyledLine},
     settings::{PluginSpec, SettingItem, SettingKind, SettingValue},
 };
@@ -438,7 +437,8 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
             nvim::api(lua)?.ui_input(&opts, cb)
         }
         SettingKind::StringList => {
-            if let Some(candidates) = dock_candidates(lua, &plugin_id, &key, &current)? {
+            if let Some(options) = nvim_sdk::settings::get_options(lua, &plugin_id, &key) {
+                let candidates = build_multi_select_items(&options, &current);
                 let cb = lua.create_function(move |lua, selected: Vec<String>| {
                     setting_set(lua, &plugin_id, &key, &SettingValue::StringList(selected))?;
                     render_left(lua, true)
@@ -471,41 +471,24 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
     }
 }
 
-fn dock_candidates(
-    lua: &Lua,
-    plugin_id: &str,
-    key: &str,
-    current: &SettingValue,
-) -> LuaResult<Option<Vec<MultiSelectItem>>> {
-    if plugin_id != "dock" {
-        return Ok(None);
-    }
-    let kind_filter = match key {
-        "left_items" | "right_items" => DockItemKind::Action,
-        "info_left_items" | "info_right_items" => DockItemKind::Info,
-        _ => return Ok(None),
-    };
+fn build_multi_select_items(options: &[String], current: &SettingValue) -> Vec<MultiSelectItem> {
     let selected_ids: Vec<String> = match current {
         SettingValue::StringList(list) => list.clone(),
         _ => Vec::new(),
     };
-    let registry = nvim_sdk::dock::items(lua)?;
-    let mut items = Vec::new();
+    let mut items = Vec::with_capacity(options.len());
     // Place currently selected items first in their saved order.
     for id in &selected_ids {
-        if let Some(spec) = registry
-            .iter()
-            .find(|s| s.kind == kind_filter && s.id == id.as_str())
-        {
-            items.push(MultiSelectItem::new(spec.id, spec.id, true));
+        if options.iter().any(|opt| opt == id) {
+            items.push(MultiSelectItem::new(id, id, true));
         }
     }
-    for spec in &registry {
-        if spec.kind == kind_filter && !selected_ids.iter().any(|id| id == spec.id) {
-            items.push(MultiSelectItem::new(spec.id, spec.id, false));
+    for opt in options {
+        if !selected_ids.iter().any(|id| id == opt) {
+            items.push(MultiSelectItem::new(opt, opt, false));
         }
     }
-    Ok(Some(items))
+    items
 }
 
 fn reset_current_inner(lua: &Lua) -> LuaResult<()> {
