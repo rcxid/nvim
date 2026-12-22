@@ -2,31 +2,51 @@
 
 use std::path::Path;
 
-use anyhow::Context;
 use mlua::prelude::*;
 use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
 use nvim_ui::{
-    renderer::{PaneView, apply_pane_view},
-    split_float,
+    builder::{MountedView, View, ViewLayout},
+    components::{MenuOpts, PreviewOpts},
+    layout::{Size, WinRect},
+    renderer::PaneView,
 };
 
 use crate::{ScratchFile, ScratchPlugin};
 
 const CUSTOM_CHOICE: &str = "+ Custom...";
+const PANE_LIST: &str = "list";
+const PANE_PREVIEW: &str = "preview";
 
 struct ScratchState {
-    ui: Option<LuaTable>,
+    view: Option<MountedView>,
     files: Vec<ScratchFile>,
+    closing: bool,
 }
 
 impl Default for ScratchState {
     fn default() -> Self {
         Self {
-            ui: None,
+            view: None,
             files: Vec::new(),
+            closing: false,
         }
     }
+}
+
+fn compute_area(lua: &Lua) -> LuaResult<WinRect> {
+    let api = nvim::api(lua)?;
+    let ui_w = api.get_global_int(lua, "columns")?;
+    let lines = api.get_global_int(lua, "lines")?;
+    let cmdheight = api.get_global_int(lua, "cmdheight")?;
+    let ui_h = (lines - cmdheight - 1).max(10);
+    let area = WinRect::centered(ui_w, ui_h, 0.8, 0.7);
+    Ok(WinRect {
+        row: area.row,
+        col: area.col,
+        width: area.width.max(40),
+        height: area.height.max(10),
+    })
 }
 
 fn scratch_dir(lua: &Lua) -> LuaResult<String> {
@@ -98,56 +118,43 @@ fn remember_file_type(lua: &Lua, ext: &str) -> LuaResult<()> {
     ScratchPlugin::settings(lua).set(crate::keys::FILE_TYPES, current, true)
 }
 
-fn ui_is_open(lua: &Lua) -> bool {
-    let Ok(st) = nvim::state_ref::<ScratchState>(lua) else {
-        return false;
-    };
-    let Some(ui) = st.ui.clone() else {
-        return false;
-    };
+fn mounted_view(lua: &Lua) -> Option<MountedView> {
+    let st = nvim::state_ref::<ScratchState>(lua).ok()?;
+    let view = st.view.clone()?;
     drop(st);
-    ui.get::<LuaFunction>("is_open")
-        .and_then(|f| f.call::<bool>(()))
-        .unwrap_or(false)
+    view.is_open(lua).then_some(view)
 }
 
 fn current_file(lua: &Lua) -> LuaResult<Option<ScratchFile>> {
-    if !ui_is_open(lua) {
+    let Some(view) = mounted_view(lua) else {
         return Ok(None);
-    }
-    let ui = nvim::state_ref::<ScratchState>(lua)?
-        .ui
-        .clone()
-        .context("scratch UI is not open")
-        .map_err(nvim::to_lua_err)?;
-    let left_win: i64 = ui.get("left_win")?;
-    let line = nvim::api(lua)?.win_get_cursor(left_win)?.row;
+    };
+    let Some(menu) = view.menu(PANE_LIST) else {
+        return Ok(None);
+    };
+    let row = menu.selected_row(lua)?;
     let st = nvim::state_ref::<ScratchState>(lua)?;
-    Ok(usize::try_from(line - 1)
-        .ok()
+    Ok(row
+        .checked_sub(1)
         .and_then(|idx| st.files.get(idx).cloned()))
 }
 
 fn render_preview(lua: &Lua) -> LuaResult<()> {
-    if !ui_is_open(lua) {
+    let Some(view) = mounted_view(lua) else {
         return Ok(());
-    }
-    let ui = nvim::state_ref::<ScratchState>(lua)?
-        .ui
-        .clone()
-        .context("scratch UI is not open")
-        .map_err(nvim::to_lua_err)?;
-    let right_buf: i64 = ui.get("right_buf")?;
-    let ns: i64 = ui.get("ns")?;
+    };
+    let Some(preview) = view.preview(PANE_PREVIEW) else {
+        return Ok(());
+    };
 
     let Some(file) = current_file(lua)? else {
-        let view = PaneView::from_lines(vec![
+        let pane = PaneView::from_lines(vec![
             StyledLine::styled("No scratch file selected.", "Comment"),
             StyledLine::empty(),
             StyledLine::styled("Press n to create one.", "Comment"),
         ])
         .with_filetype("");
-        return apply_pane_view(lua, right_buf, None, ns, &view);
+        return preview.set_view(lua, &pane);
     };
 
     match crate::read_preview(&file.path, effective_preview_lines(lua)) {
@@ -163,37 +170,25 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
                     }
                 })
                 .collect();
-            let view = PaneView::from_lines(err_lines).with_filetype("");
-            apply_pane_view(lua, right_buf, None, ns, &view)
+            preview.set_view(lua, &PaneView::from_lines(err_lines).with_filetype(""))
         }
-        Ok(lines) if lines.is_empty() => {
-            let view = PaneView::from_lines(vec![StyledLine::styled("(empty file)", "Comment")])
-                .with_filetype("");
-            apply_pane_view(lua, right_buf, None, ns, &view)
-        }
+        Ok(lines) if lines.is_empty() => preview.set_message(lua, "(empty file)", "Comment"),
         Ok(lines) => {
             let ft = nvim::api(lua)?.detect_filetype(lua, &file.path)?;
-            let styled = lines.into_iter().map(StyledLine::plain).collect();
-            let view = PaneView::from_lines(styled).with_filetype(ft);
-            apply_pane_view(lua, right_buf, None, ns, &view)
+            preview.set_text(lua, lines, Some(ft))
         }
     }
 }
 
 fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
-    if !ui_is_open(lua) {
+    let Some(view) = mounted_view(lua) else {
         return Ok(());
-    }
-    let ui = nvim::state_ref::<ScratchState>(lua)?
-        .ui
-        .clone()
-        .context("scratch UI is not open")
-        .map_err(nvim::to_lua_err)?;
-    let left_buf: i64 = ui.get("left_buf")?;
-    let left_win: i64 = ui.get("left_win")?;
-    let ns: i64 = ui.get("ns")?;
-    let prev_line = if preserve_cursor {
-        nvim::api(lua)?.win_get_cursor(left_win)?.row
+    };
+    let Some(menu) = view.menu(PANE_LIST) else {
+        return Ok(());
+    };
+    let prev_row = if preserve_cursor {
+        menu.selected_row(lua)?
     } else {
         1
     };
@@ -203,11 +198,14 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
 
     if files.is_empty() {
         nvim::state_mut::<ScratchState>(lua)?.files.clear();
-        let view = PaneView::from_lines(vec![StyledLine::styled(
-            "(no scratch files yet - press n to create)",
-            "Comment",
-        )]);
-        apply_pane_view(lua, left_buf, None, ns, &view)?;
+        menu.set_items(
+            lua,
+            vec![StyledLine::styled(
+                "(no scratch files yet - press n to create)",
+                "Comment",
+            )],
+            None,
+        )?;
         return render_preview(lua);
     }
 
@@ -223,23 +221,24 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
 
     nvim::state_mut::<ScratchState>(lua)?.files = files;
 
-    let target = usize::try_from(prev_line).unwrap_or(1);
-    let view = PaneView::from_lines(lines).with_cursor_row(target);
-    apply_pane_view(lua, left_buf, Some(left_win), ns, &view)?;
+    menu.set_items(lua, lines, Some(prev_row))?;
     render_preview(lua)
 }
 
 fn close_inner(lua: &Lua) -> LuaResult<()> {
-    let ui_opt = {
+    let view = {
         let mut st = nvim::state_mut::<ScratchState>(lua)?;
-        st.files.clear();
-        st.ui.take()
-    };
-    if let Some(ui) = ui_opt {
-        if let Ok(close_fn) = ui.get::<LuaFunction>("close") {
-            let _ = close_fn.call::<()>(());
+        if st.closing {
+            return Ok(());
         }
+        st.closing = true;
+        st.files.clear();
+        st.view.take()
+    };
+    if let Some(v) = view {
+        v.close(lua)?;
     }
+    nvim::state_mut::<ScratchState>(lua)?.closing = false;
     Ok(())
 }
 
@@ -353,88 +352,82 @@ fn delete_selected_inner(lua: &Lua) -> LuaResult<()> {
 }
 
 fn open_list_inner(lua: &Lua) -> LuaResult<()> {
-    if ui_is_open(lua) {
-        let ui = nvim::state_ref::<ScratchState>(lua)?
-            .ui
-            .clone()
-            .context("scratch UI is not open")
-            .map_err(nvim::to_lua_err)?;
-        let left_win: i64 = ui.get("left_win")?;
-        nvim::api(lua)?.set_current_win(left_win)?;
+    if let Some(view) = mounted_view(lua) {
+        if let Some(menu) = view.menu(PANE_LIST) {
+            menu.focus(lua)?;
+        }
         return render_list(lua, true);
     }
 
-    let sf_opts = lua.create_table_with_capacity(0, 4)?;
-    sf_opts.set("left_title", "Scratch Files")?;
-    sf_opts.set("right_title", "Preview")?;
-    sf_opts.set("left_ratio", 0.42)?;
-    sf_opts.set(
-        "on_close",
-        lua.create_function(|lua, ()| {
-            let mut st = nvim::state_mut::<ScratchState>(lua)?;
-            st.ui = None;
-            st.files.clear();
-            Ok(())
-        })?,
-    )?;
+    let view = ViewLayout::horizontal(2)
+        .child(
+            Size::Percent(0.42),
+            View::menu(
+                PANE_LIST,
+                MenuOpts::default().with_title("Scratch Files").focus(true),
+            ),
+        )
+        .child(
+            Size::Fill,
+            View::preview(PANE_PREVIEW, PreviewOpts::default().with_title("Preview")),
+        )
+        .mount(
+            lua,
+            "NvimCoreScratch",
+            compute_area,
+            lua.create_function(|lua, ()| close_inner(lua))?,
+        )?;
 
-    let ui = split_float::open(lua, Some(sf_opts))?;
-    let buf: i64 = ui.get("left_buf")?;
-
-    {
-        let api = nvim::api(lua)?;
-        let map_opts = lua.create_table_with_capacity(0, 3)?;
-        map_opts.set("buffer", buf)?;
-        map_opts.set("nowait", true)?;
-        map_opts.set("silent", true)?;
-
-        api.keymap_set(
+    if let Some(menu) = view.menu(PANE_LIST) {
+        menu.bind_keymap(
+            lua,
             "n",
             "q",
             lua.create_function(|lua, ()| close_inner(lua))?,
-            &map_opts,
         )?;
-        api.keymap_set(
+        menu.bind_keymap(
+            lua,
             "n",
             "<Esc>",
             lua.create_function(|lua, ()| close_inner(lua))?,
-            &map_opts,
         )?;
-        api.keymap_set(
+        menu.bind_keymap(
+            lua,
             "n",
             "<CR>",
             lua.create_function(|lua, ()| open_selected_inner(lua))?,
-            &map_opts,
         )?;
-        api.keymap_set(
+        menu.bind_keymap(
+            lua,
             "n",
             "n",
             lua.create_function(|lua, ()| new_file_inner(lua))?,
-            &map_opts,
         )?;
-        api.keymap_set(
+        menu.bind_keymap(
+            lua,
             "n",
             "d",
             lua.create_function(|lua, ()| delete_selected_inner(lua))?,
-            &map_opts,
         )?;
-        api.keymap_set(
+        menu.bind_keymap(
+            lua,
             "n",
             "R",
             lua.create_function(|lua, ()| render_list(lua, true))?,
-            &map_opts,
         )?;
 
-        let cursor_opts = lua.create_table_with_capacity(0, 2)?;
-        cursor_opts.set("buffer", buf)?;
+        let cursor_opts = lua.create_table_with_capacity(0, 3)?;
+        cursor_opts.set("group", view.augroup)?;
+        cursor_opts.set("buffer", menu.popup().buf)?;
         cursor_opts.set(
             "callback",
             lua.create_function(|lua, ()| render_preview(lua))?,
         )?;
-        api.create_autocmd("CursorMoved", &cursor_opts)?;
+        nvim::api(lua)?.create_autocmd("CursorMoved", &cursor_opts)?;
+        menu.focus(lua)?;
     }
 
-    nvim::state_mut::<ScratchState>(lua)?.ui = Some(ui);
+    nvim::state_mut::<ScratchState>(lua)?.view = Some(view);
     render_list(lua, false)
 }
 
@@ -531,7 +524,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set(
         "toggle_list",
         lua.create_function(|lua, ()| {
-            if ui_is_open(lua) {
+            if mounted_view(lua).is_some() {
                 close_inner(lua)
             } else {
                 open_list_inner(lua)
