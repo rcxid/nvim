@@ -2,13 +2,16 @@
 
 use mlua::prelude::*;
 use nvim_core_types::{
+    dock::DockItemKind,
     render::{Span, StyledLine},
     settings::{PluginSpec, SettingItem, SettingKind, SettingValue},
 };
 use nvim_sdk::nvim;
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
-    components::{MenuOpts, PreviewOpts, viewport_rect},
+    components::{
+        MenuOpts, MultiSelect, MultiSelectItem, MultiSelectOpts, PreviewOpts, viewport_rect,
+    },
     layout::{Size, WinRect},
     renderer::PaneView,
 };
@@ -435,6 +438,19 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
             nvim::api(lua)?.ui_input(&opts, cb)
         }
         SettingKind::StringList => {
+            if let Some(candidates) = dock_candidates(lua, &plugin_id, &key, &current)? {
+                let cb = lua.create_function(move |lua, selected: Vec<String>| {
+                    setting_set(lua, &plugin_id, &key, &SettingValue::StringList(selected))?;
+                    render_left(lua, true)
+                })?;
+                MultiSelect::open(
+                    lua,
+                    candidates,
+                    MultiSelectOpts::default().with_title(full_id),
+                    cb,
+                )?;
+                return Ok(());
+            }
             let opts = lua.create_table_with_capacity(0, 2)?;
             opts.set("prompt", format!("{full_id} (comma-separated): "))?;
             opts.set("default", format_value(&current, &item.kind))?;
@@ -453,6 +469,43 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
             nvim::api(lua)?.ui_input(&opts, cb)
         }
     }
+}
+
+fn dock_candidates(
+    lua: &Lua,
+    plugin_id: &str,
+    key: &str,
+    current: &SettingValue,
+) -> LuaResult<Option<Vec<MultiSelectItem>>> {
+    if plugin_id != "dock" {
+        return Ok(None);
+    }
+    let kind_filter = match key {
+        "left_items" | "right_items" => DockItemKind::Action,
+        "info_left_items" | "info_right_items" => DockItemKind::Info,
+        _ => return Ok(None),
+    };
+    let selected_ids: Vec<String> = match current {
+        SettingValue::StringList(list) => list.clone(),
+        _ => Vec::new(),
+    };
+    let registry = nvim_sdk::dock::items(lua)?;
+    let mut items = Vec::new();
+    // Place currently selected items first in their saved order.
+    for id in &selected_ids {
+        if let Some(spec) = registry
+            .iter()
+            .find(|s| s.kind == kind_filter && s.id == id.as_str())
+        {
+            items.push(MultiSelectItem::new(spec.id, spec.id, true));
+        }
+    }
+    for spec in &registry {
+        if spec.kind == kind_filter && !selected_ids.iter().any(|id| id == spec.id) {
+            items.push(MultiSelectItem::new(spec.id, spec.id, false));
+        }
+    }
+    Ok(Some(items))
 }
 
 fn reset_current_inner(lua: &Lua) -> LuaResult<()> {
