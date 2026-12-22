@@ -153,14 +153,11 @@ mod tests {
 
     use super::*;
 
-    fn make_temp_dir(label: &str) -> std::path::PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
+    fn make_temp_dir(label: &str) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let dir = std::env::temp_dir().join(format!("nvim_tree_{label}_{nanos}"));
-        fs::create_dir_all(&dir).expect("create temp dir");
-        dir
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
     }
 
     #[test]
@@ -175,13 +172,14 @@ mod tests {
     }
 
     #[test]
-    fn build_tree_sorts_dirs_first_and_respects_hidden_and_expanded() {
-        let root = make_temp_dir("sort");
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
-        fs::write(root.join("Cargo.toml"), "[package]").unwrap();
-        fs::write(root.join("alpha.txt"), "").unwrap();
-        fs::write(root.join(".hidden"), "").unwrap();
+    fn build_tree_sorts_dirs_first_and_respects_hidden_and_expanded()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = make_temp_dir("sort")?;
+        fs::create_dir_all(root.join("src"))?;
+        fs::write(root.join("src/main.rs"), "fn main() {}")?;
+        fs::write(root.join("Cargo.toml"), "[package]")?;
+        fs::write(root.join("alpha.txt"), "")?;
+        fs::write(root.join(".hidden"), "")?;
 
         let root_str = root.to_string_lossy().to_string();
         let src_str = root.join("src").to_string_lossy().to_string();
@@ -210,5 +208,6 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+        Ok(())
     }
 }

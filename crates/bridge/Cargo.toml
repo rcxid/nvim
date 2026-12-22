@@ -8,6 +8,7 @@ name = "nvim_core"
 crate-type = ["cdylib"]
 
 [dependencies]
+anyhow = { workspace = true }
 mlua = { workspace = true }
 nvim_comment = { workspace = true }
 nvim_core_types = { workspace = true }

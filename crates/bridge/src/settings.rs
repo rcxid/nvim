@@ -131,18 +131,12 @@ pub(crate) fn load_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
     let path = config_path_str(lua)?;
     let Ok(content) = fs::read_to_string(&path) else {
-        lua.app_data_mut::<SettingsState>()
-            .expect("SettingsState present")
-            .overrides
-            .clear();
+        nvim::state_mut::<SettingsState>(lua)?.overrides.clear();
         return Ok(());
     };
 
     if content.trim().is_empty() {
-        lua.app_data_mut::<SettingsState>()
-            .expect("SettingsState present")
-            .overrides
-            .clear();
+        nvim::state_mut::<SettingsState>(lua)?.overrides.clear();
         return Ok(());
     }
 
@@ -151,10 +145,7 @@ pub(crate) fn load_inner(lua: &Lua) -> LuaResult<()> {
         Err(err) => {
             let _ =
                 nvim::api(lua)?.notify_warn(&format!("nvim_core: failed to parse {path}: {err}"));
-            lua.app_data_mut::<SettingsState>()
-                .expect("SettingsState present")
-                .overrides
-                .clear();
+            nvim::state_mut::<SettingsState>(lua)?.overrides.clear();
             return Ok(());
         }
     };
@@ -176,9 +167,7 @@ pub(crate) fn load_inner(lua: &Lua) -> LuaResult<()> {
         }
     }
 
-    lua.app_data_mut::<SettingsState>()
-        .expect("SettingsState present")
-        .overrides = overrides;
+    nvim::state_mut::<SettingsState>(lua)?.overrides = overrides;
     Ok(())
 }
 
@@ -188,9 +177,7 @@ pub(crate) fn save_inner(lua: &Lua) -> LuaResult<String> {
     let mut plugins_tbl = toml::map::Map::new();
 
     {
-        let st = lua
-            .app_data_ref::<SettingsState>()
-            .expect("SettingsState present");
+        let st = nvim::state_ref::<SettingsState>(lua)?;
         for spec in &schemas {
             if let Some(plugin_ov) = st.overrides.get(&spec.id) {
                 let mut item_tbl = toml::map::Map::new();
@@ -229,9 +216,7 @@ pub(crate) fn save_inner(lua: &Lua) -> LuaResult<String> {
 pub(crate) fn get_value(lua: &Lua, plugin_id: &str, key: &str) -> Option<SettingValue> {
     ensure_state(lua);
     {
-        let st = lua
-            .app_data_ref::<SettingsState>()
-            .expect("SettingsState present");
+        let st = nvim::state_ref::<SettingsState>(lua).ok()?;
         if let Some(val) = st.overrides.get(plugin_id).and_then(|m| m.get(key)) {
             return Some(val.clone());
         }
@@ -284,9 +269,7 @@ pub(crate) fn set_value(
     let is_keymap = matches!(item.kind, SettingKind::Keymap { .. });
 
     {
-        let mut st = lua
-            .app_data_mut::<SettingsState>()
-            .expect("SettingsState present");
+        let mut st = nvim::state_mut::<SettingsState>(lua)?;
         let plugin_ov = st.overrides.entry(plugin_id.to_string()).or_default();
         if value == item.default {
             plugin_ov.remove(key);
@@ -336,9 +319,7 @@ pub(crate) fn detect_conflicts_raw(lua: &Lua) -> Vec<ConflictEntry> {
 fn apply_keymaps_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
     let old_bindings: Vec<BoundKeymap> = {
-        let mut st = lua
-            .app_data_mut::<SettingsState>()
-            .expect("SettingsState present");
+        let mut st = nvim::state_mut::<SettingsState>(lua)?;
         std::mem::take(&mut st.bound_keymaps)
     };
 
@@ -361,9 +342,7 @@ fn apply_keymaps_inner(lua: &Lua) -> LuaResult<()> {
         for item in spec.settings {
             if let SettingKind::Keymap { modes } = item.kind {
                 let action_id = format!("{}.{}", spec.id, item.key);
-                let handler = lua
-                    .app_data_ref::<SettingsState>()
-                    .expect("SettingsState present")
+                let handler = nvim::state_ref::<SettingsState>(lua)?
                     .actions
                     .get(&action_id)
                     .cloned();
@@ -387,9 +366,7 @@ fn apply_keymaps_inner(lua: &Lua) -> LuaResult<()> {
         }
     }
 
-    lua.app_data_mut::<SettingsState>()
-        .expect("SettingsState present")
-        .bound_keymaps = new_bindings;
+    nvim::state_mut::<SettingsState>(lua)?.bound_keymaps = new_bindings;
     Ok(())
 }
 
@@ -448,8 +425,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         "register_action",
         lua.create_function(|lua, (action_id, handler): (String, LuaFunction)| {
             ensure_state(lua);
-            lua.app_data_mut::<SettingsState>()
-                .expect("SettingsState present")
+            nvim::state_mut::<SettingsState>(lua)?
                 .actions
                 .insert(action_id, handler);
             Ok(())

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use anyhow::Context;
 use mlua::prelude::*;
 
 use crate::nvim;
@@ -81,7 +82,7 @@ fn git_hl_group(status: &str) -> Option<&'static str> {
 fn is_open_inner(lua: &Lua) -> LuaResult<bool> {
     ensure_state(lua);
     let (win, buf) = {
-        let st = lua.app_data_ref::<TreeState>().expect("TreeState present");
+        let st = nvim::state_ref::<TreeState>(lua)?;
         (st.win, st.buf)
     };
     let (Some(w), Some(b)) = (win, buf) else {
@@ -94,7 +95,7 @@ fn is_open_inner(lua: &Lua) -> LuaResult<bool> {
 fn root_name_inner(lua: &Lua) -> LuaResult<String> {
     ensure_state(lua);
     let stored_root = {
-        let st = lua.app_data_ref::<TreeState>().expect("TreeState present");
+        let st = nvim::state_ref::<TreeState>(lua)?;
         st.root.clone()
     };
     let api = nvim::api(lua)?;
@@ -112,10 +113,14 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
     }
 
     let (win, buf, ns_opt, stored_root, root_expanded, expanded_dirs, show_hidden_override) = {
-        let st = lua.app_data_ref::<TreeState>().expect("TreeState present");
+        let st = nvim::state_ref::<TreeState>(lua)?;
         (
-            st.win.expect("open"),
-            st.buf.expect("open"),
+            st.win
+                .context("tree window is not open")
+                .map_err(nvim::to_lua_err)?,
+            st.buf
+                .context("tree buffer is not open")
+                .map_err(nvim::to_lua_err)?,
             st.ns,
             st.root.clone(),
             st.root_expanded,
@@ -217,7 +222,7 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
         api.win_set_cursor(lua, win, target_line, 0)?;
     }
 
-    let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+    let mut st = nvim::state_mut::<TreeState>(lua)?;
     st.root = Some(root);
     st.ns = Some(ns);
     st.nodes = entries;
@@ -228,13 +233,12 @@ fn current_node(lua: &Lua) -> LuaResult<Option<(i64, String, bool, bool, bool)>>
     if !is_open_inner(lua)? {
         return Ok(None);
     }
-    let win = lua
-        .app_data_ref::<TreeState>()
-        .expect("TreeState present")
+    let win = nvim::state_ref::<TreeState>(lua)?
         .win
-        .expect("open");
+        .context("tree window is not open")
+        .map_err(nvim::to_lua_err)?;
     let (line, _) = nvim::api(lua)?.win_get_cursor(win)?;
-    let st = lua.app_data_ref::<TreeState>().expect("TreeState present");
+    let st = nvim::state_ref::<TreeState>(lua)?;
     let Some(entry) = st.nodes.get((line - 1).max(0) as usize) else {
         return Ok(None);
     };
@@ -254,7 +258,7 @@ fn activate_inner(lua: &Lua) -> LuaResult<()> {
 
     if is_root {
         {
-            let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+            let mut st = nvim::state_mut::<TreeState>(lua)?;
             st.root_expanded = !st.root_expanded;
         }
         return refresh_inner(lua);
@@ -262,7 +266,7 @@ fn activate_inner(lua: &Lua) -> LuaResult<()> {
 
     if is_dir {
         {
-            let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+            let mut st = nvim::state_mut::<TreeState>(lua)?;
             if !st.expanded.remove(&path) {
                 st.expanded.insert(path);
             }
@@ -294,7 +298,7 @@ fn collapse_or_parent_inner(lua: &Lua) -> LuaResult<()> {
     if is_root {
         if expanded {
             {
-                let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+                let mut st = nvim::state_mut::<TreeState>(lua)?;
                 st.root_expanded = false;
             }
             return refresh_inner(lua);
@@ -304,7 +308,7 @@ fn collapse_or_parent_inner(lua: &Lua) -> LuaResult<()> {
 
     if is_dir && expanded {
         {
-            let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+            let mut st = nvim::state_mut::<TreeState>(lua)?;
             st.expanded.remove(&path);
         }
         return refresh_inner(lua);
@@ -313,7 +317,7 @@ fn collapse_or_parent_inner(lua: &Lua) -> LuaResult<()> {
     let api = nvim::api(lua)?;
     let parent = api.fnamemodify(&path, ":h")?;
     let parent_idx = {
-        let st = lua.app_data_ref::<TreeState>().expect("TreeState present");
+        let st = nvim::state_ref::<TreeState>(lua)?;
         st.nodes.iter().position(|n| n.path == parent)
     };
     if let Some(idx) = parent_idx {
@@ -324,21 +328,16 @@ fn collapse_or_parent_inner(lua: &Lua) -> LuaResult<()> {
 
 fn toggle_hidden_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
-    let current_override = lua
-        .app_data_ref::<TreeState>()
-        .expect("TreeState present")
-        .show_hidden_override;
+    let current_override = nvim::state_ref::<TreeState>(lua)?.show_hidden_override;
     let next = !effective_show_hidden(lua, current_override);
-    lua.app_data_mut::<TreeState>()
-        .expect("TreeState present")
-        .show_hidden_override = Some(next);
+    nvim::state_mut::<TreeState>(lua)?.show_hidden_override = Some(next);
     refresh_inner(lua)
 }
 
 fn close_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
     let win_opt = {
-        let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+        let mut st = nvim::state_mut::<TreeState>(lua)?;
         let w = st.win.take();
         st.buf = None;
         st.nodes.clear();
@@ -358,7 +357,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
     ensure_state(lua);
     if let Some(ref root) = root_arg {
         if !root.is_empty() {
-            let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+            let mut st = nvim::state_mut::<TreeState>(lua)?;
             if st.root.as_deref() != Some(root.as_str()) {
                 st.expanded.clear();
                 st.root_expanded = true;
@@ -366,25 +365,18 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
             st.root = Some(root.clone());
         }
     } else {
-        let needs_root = lua
-            .app_data_ref::<TreeState>()
-            .expect("TreeState present")
-            .root
-            .is_none();
+        let needs_root = nvim::state_ref::<TreeState>(lua)?.root.is_none();
         if needs_root {
             let cwd = nvim::api(lua)?.getcwd()?;
-            lua.app_data_mut::<TreeState>()
-                .expect("TreeState present")
-                .root = Some(cwd);
+            nvim::state_mut::<TreeState>(lua)?.root = Some(cwd);
         }
     }
 
     if is_open_inner(lua)? {
-        let win = lua
-            .app_data_ref::<TreeState>()
-            .expect("TreeState present")
+        let win = nvim::state_ref::<TreeState>(lua)?
             .win
-            .expect("open");
+            .context("tree window is not open")
+            .map_err(nvim::to_lua_err)?;
         nvim::api(lua)?.set_current_win(win)?;
         return refresh_inner(lua);
     }
@@ -477,7 +469,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
                 let matched: Option<String> = ev.get("match")?;
                 if matched.and_then(|s| s.parse::<i64>().ok()) == Some(win) {
                     {
-                        let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+                        let mut st = nvim::state_mut::<TreeState>(lua)?;
                         st.win = None;
                         st.buf = None;
                         st.nodes.clear();
@@ -500,7 +492,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
     };
 
     {
-        let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+        let mut st = nvim::state_mut::<TreeState>(lua)?;
         st.win = Some(win);
         st.buf = Some(buf);
     }
@@ -513,7 +505,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
 fn setup_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
     {
-        let mut st = lua.app_data_mut::<TreeState>().expect("TreeState present");
+        let mut st = nvim::state_mut::<TreeState>(lua)?;
         if st.setup_done {
             return Ok(());
         }
@@ -529,9 +521,7 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
         "callback",
         lua.create_function(|lua, ()| {
             ensure_state(lua);
-            lua.app_data_mut::<TreeState>()
-                .expect("TreeState present")
-                .started_with_stdin = true;
+            nvim::state_mut::<TreeState>(lua)?.started_with_stdin = true;
             Ok(())
         })?,
     )?;
@@ -546,10 +536,7 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
             if !effective_auto_open(lua) {
                 return Ok(());
             }
-            let stdin = lua
-                .app_data_ref::<TreeState>()
-                .expect("TreeState present")
-                .started_with_stdin;
+            let stdin = nvim::state_ref::<TreeState>(lua)?.started_with_stdin;
             if stdin {
                 return Ok(());
             }
@@ -624,11 +611,10 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
             if !is_open_inner(lua)? {
                 return Ok(0);
             }
-            let win = lua
-                .app_data_ref::<TreeState>()
-                .expect("TreeState present")
+            let win = nvim::state_ref::<TreeState>(lua)?
                 .win
-                .expect("open");
+                .context("tree window is not open")
+                .map_err(nvim::to_lua_err)?;
             nvim::api(lua)?.win_get_width(win)
         })?,
     )?;

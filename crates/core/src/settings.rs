@@ -66,33 +66,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toml_and_json_round_trip() {
+    fn toml_and_json_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         let toml_src = r#"
 [plugins.comment]
 toggle_line = ["<C-/>", "<C-_>"]
 pad_space = true
 "#;
-        let json = toml_to_json(toml_src).expect("toml_to_json should succeed");
-        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+        let json = toml_to_json(toml_src)?;
+        let parsed: serde_json::Value = serde_json::from_str(&json)?;
         assert_eq!(parsed["plugins"]["comment"]["pad_space"], true);
         assert_eq!(parsed["plugins"]["comment"]["toggle_line"][0], "<C-/>");
 
-        let back_to_toml = json_to_toml(&json).expect("json_to_toml should succeed");
-        let reparsed: toml::Value = toml::from_str(&back_to_toml).expect("valid toml");
+        let back_to_toml = json_to_toml(&json)?;
+        let reparsed: toml::Value = toml::from_str(&back_to_toml)?;
         assert_eq!(
             reparsed["plugins"]["comment"]["pad_space"].as_bool(),
             Some(true)
         );
+        Ok(())
     }
 
     #[test]
     fn invalid_toml_returns_error() {
-        let err = toml_to_json("[plugins.comment\nbroken").expect_err("should fail");
-        assert!(err.contains("failed to parse TOML"));
+        match toml_to_json("[plugins.comment\nbroken") {
+            Ok(_) => panic!("invalid TOML should fail"),
+            Err(err) => assert!(err.contains("failed to parse TOML")),
+        }
     }
 
     #[test]
-    fn schemas_serialize_to_json() {
+    fn schemas_serialize_to_json() -> Result<(), Box<dyn std::error::Error>> {
         let specs = vec![PluginSpec {
             id: "demo".into(),
             name: "Demo".into(),
@@ -104,9 +107,10 @@ pad_space = true
                 default: SettingValue::Bool(true),
             }],
         }];
-        let json = schemas_to_json(&specs).expect("schemas_to_json should succeed");
-        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+        let json = schemas_to_json(&specs)?;
+        let parsed: serde_json::Value = serde_json::from_str(&json)?;
         assert_eq!(parsed[0]["id"], "demo");
         assert_eq!(parsed[0]["settings"][0]["kind"]["type"], "bool");
+        Ok(())
     }
 }

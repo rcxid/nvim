@@ -283,14 +283,11 @@ mod tests {
 
     use super::*;
 
-    fn temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
+    fn temp_dir(label: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let dir = std::env::temp_dir().join(format!("nvim_scratch_{label}_{nanos}"));
-        fs::create_dir_all(&dir).expect("create temp dir");
-        dir
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
     }
 
     #[test]
@@ -305,55 +302,55 @@ mod tests {
     }
 
     #[test]
-    fn normalize_ext_cleans_and_validates() {
-        assert_eq!(normalize_ext("  .SQL ").unwrap(), "sql");
-        assert_eq!(normalize_ext("rs").unwrap(), "rs");
+    fn normalize_ext_cleans_and_validates() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(normalize_ext("  .SQL ")?, "sql");
+        assert_eq!(normalize_ext("rs")?, "rs");
         assert!(normalize_ext("").is_err());
         assert!(normalize_ext("a/b").is_err());
+        Ok(())
     }
 
     #[test]
-    fn create_list_preview_and_delete_round_trip() {
-        let dir = temp_dir("roundtrip");
+    fn create_list_preview_and_delete_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp_dir("roundtrip")?;
         let dir_str = dir.to_string_lossy().to_string();
 
-        let created = create_file(&dir_str, "note", "md").expect("create note.md");
+        let created = create_file(&dir_str, "note", "md")?;
         assert!(created.ends_with("/note.md") || created.ends_with("\\note.md"));
         assert!(
             create_file(&dir_str, "note.md", "md").is_err(),
             "no overwrite"
         );
 
-        let auto_named =
-            create_file_with_date(&dir_str, "", ".sql", "20261221").expect("auto daily sql");
+        let auto_named = create_file_with_date(&dir_str, "", ".sql", "20261221")?;
         assert!(auto_named.ends_with("scratch-20261221-000000.sql"));
 
-        let auto_second =
-            create_file_with_date(&dir_str, "", "md", "20261221").expect("auto daily second");
+        let auto_second = create_file_with_date(&dir_str, "", "md", "20261221")?;
         assert!(auto_second.ends_with("scratch-20261221-000001.md"));
 
-        let auto_next_day =
-            create_file_with_date(&dir_str, "", "md", "20261222").expect("auto next day");
+        let auto_next_day = create_file_with_date(&dir_str, "", "md", "20261222")?;
         assert!(auto_next_day.ends_with("scratch-20261222-000000.md"));
 
         assert!(create_file(&dir_str, "../escape", "md").is_err());
         assert!(create_file(&dir_str, "sub/file", "md").is_err());
 
-        fs::write(&created, "line1\nline2\nline3\n").unwrap();
-        let preview = read_preview(&created, 2).expect("preview");
+        fs::write(&created, "line1\nline2\nline3\n")?;
+        let preview = read_preview(&created, 2)?;
         assert_eq!(preview, vec!["line1", "line2"]);
 
         let files = list_files(&dir_str);
         assert_eq!(files.len(), 4);
 
-        delete_file(&dir_str, &created).expect("delete note.md");
+        delete_file(&dir_str, &created)?;
         assert_eq!(list_files(&dir_str).len(), 3);
 
-        let outside = temp_dir("outside").join("keep.txt");
-        fs::write(&outside, "keep").unwrap();
+        let outside_dir = temp_dir("outside")?;
+        let outside = outside_dir.join("keep.txt");
+        fs::write(&outside, "keep")?;
         assert!(delete_file(&dir_str, &outside.to_string_lossy()).is_err());
 
         let _ = fs::remove_dir_all(&dir);
-        let _ = fs::remove_dir_all(outside.parent().unwrap());
+        let _ = fs::remove_dir_all(&outside_dir);
+        Ok(())
     }
 }

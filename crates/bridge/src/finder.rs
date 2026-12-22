@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use anyhow::Context;
 use mlua::prelude::*;
 
 use crate::{nvim, split_float};
@@ -71,15 +72,13 @@ fn effective_skip_binary(lua: &Lua) -> bool {
 }
 
 fn ui_is_open(lua: &Lua) -> bool {
-    ensure_state(lua);
-    let ui_opt = lua
-        .app_data_ref::<FinderState>()
-        .expect("FinderState present")
-        .ui
-        .clone();
-    let Some(ui) = ui_opt else {
+    let Ok(st) = nvim::state_ref::<FinderState>(lua) else {
         return false;
     };
+    let Some(ui) = st.ui.clone() else {
+        return false;
+    };
+    drop(st);
     ui.get::<LuaFunction>("is_open")
         .and_then(|f| f.call::<bool>(()))
         .unwrap_or(false)
@@ -110,16 +109,17 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
     }
 
     let (ui, mode, root, selected_item) = {
-        let st = lua
-            .app_data_ref::<FinderState>()
-            .expect("FinderState present");
+        let st = nvim::state_ref::<FinderState>(lua)?;
         let item = st
             .selected
             .checked_sub(1)
             .and_then(|idx| st.matches.get(idx))
             .cloned();
         (
-            st.ui.clone().expect("open"),
+            st.ui
+                .clone()
+                .context("finder UI is not open")
+                .map_err(nvim::to_lua_err)?,
             st.mode,
             st.root.clone().unwrap_or_default(),
             item,
@@ -232,11 +232,12 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
     }
 
     let (ui, mode, matches, selected) = {
-        let st = lua
-            .app_data_ref::<FinderState>()
-            .expect("FinderState present");
+        let st = nvim::state_ref::<FinderState>(lua)?;
         (
-            st.ui.clone().expect("open"),
+            st.ui
+                .clone()
+                .context("finder UI is not open")
+                .map_err(nvim::to_lua_err)?,
             st.mode,
             st.matches.clone(),
             st.selected,
@@ -251,9 +252,7 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
         };
         let hls = lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
         set_pane_lines(&ui, "left", vec![msg.to_string()], Some(hls))?;
-        lua.app_data_mut::<FinderState>()
-            .expect("FinderState present")
-            .selected = 1;
+        nvim::state_mut::<FinderState>(lua)?.selected = 1;
         return render_preview(lua);
     }
 
@@ -290,9 +289,7 @@ fn render_results(lua: &Lua) -> LuaResult<()> {
 
     set_pane_lines(&ui, "left", lines, Some(hls))?;
     let clamped = selected.clamp(1, matches.len());
-    lua.app_data_mut::<FinderState>()
-        .expect("FinderState present")
-        .selected = clamped;
+    nvim::state_mut::<FinderState>(lua)?.selected = clamped;
 
     let left_win: i64 = ui.get("left_win")?;
     nvim::api(lua)?.win_set_cursor(lua, left_win, clamped as i64, 0)?;
@@ -305,9 +302,7 @@ fn set_query_inner(lua: &Lua, query: &str) -> LuaResult<()> {
     }
     let max_results = effective_max_results(lua);
     let (mode, root, all_files) = {
-        let st = lua
-            .app_data_ref::<FinderState>()
-            .expect("FinderState present");
+        let st = nvim::state_ref::<FinderState>(lua)?;
         (
             st.mode,
             st.root.clone().unwrap_or_default(),
@@ -337,9 +332,7 @@ fn set_query_inner(lua: &Lua, query: &str) -> LuaResult<()> {
     };
 
     {
-        let mut st = lua
-            .app_data_mut::<FinderState>()
-            .expect("FinderState present");
+        let mut st = nvim::state_mut::<FinderState>(lua)?;
         st.matches = matches;
         st.selected = 1;
     }
@@ -352,9 +345,7 @@ fn move_inner(lua: &Lua, delta: isize) -> LuaResult<()> {
         return Ok(());
     }
     let (ui, next) = {
-        let mut st = lua
-            .app_data_mut::<FinderState>()
-            .expect("FinderState present");
+        let mut st = nvim::state_mut::<FinderState>(lua)?;
         let len = st.matches.len() as isize;
         if len == 0 {
             return Ok(());
@@ -366,7 +357,13 @@ fn move_inner(lua: &Lua, delta: isize) -> LuaResult<()> {
             next = 1;
         }
         st.selected = next as usize;
-        (st.ui.clone().expect("open"), next as i64)
+        (
+            st.ui
+                .clone()
+                .context("finder UI is not open")
+                .map_err(nvim::to_lua_err)?,
+            next as i64,
+        )
     };
 
     let left_win: i64 = ui.get("left_win")?;
@@ -377,9 +374,7 @@ fn move_inner(lua: &Lua, delta: isize) -> LuaResult<()> {
 fn close_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
     let (prompt_win, ui_opt) = {
-        let mut st = lua
-            .app_data_mut::<FinderState>()
-            .expect("FinderState present");
+        let mut st = nvim::state_mut::<FinderState>(lua)?;
         if st.closing {
             return Ok(());
         }
@@ -403,9 +398,7 @@ fn close_inner(lua: &Lua) -> LuaResult<()> {
         }
     }
 
-    let mut st = lua
-        .app_data_mut::<FinderState>()
-        .expect("FinderState present");
+    let mut st = nvim::state_mut::<FinderState>(lua)?;
     st.all_files.clear();
     st.matches.clear();
     st.selected = 1;
@@ -415,9 +408,7 @@ fn close_inner(lua: &Lua) -> LuaResult<()> {
 
 fn open_selected_inner(lua: &Lua) -> LuaResult<()> {
     let (abs_path, line, col) = {
-        let st = lua
-            .app_data_ref::<FinderState>()
-            .expect("FinderState present");
+        let st = nvim::state_ref::<FinderState>(lua)?;
         let Some(ref root) = st.root else {
             return Ok(());
         };
@@ -466,9 +457,7 @@ fn open_prompt_above_left(lua: &Lua, left_win: i64, title: &str) -> LuaResult<()
         "NormalFloat:Normal,FloatBorder:Normal,FloatTitle:Title",
     )?;
 
-    lua.app_data_mut::<FinderState>()
-        .expect("FinderState present")
-        .prompt_win = Some(pwin);
+    nvim::state_mut::<FinderState>(lua)?.prompt_win = Some(pwin);
 
     let map_opts = lua.create_table_with_capacity(0, 3)?;
     map_opts.set("buffer", pbuf)?;
@@ -574,10 +563,7 @@ fn open_mode(lua: &Lua, mode: FinderMode, title: &str, root_arg: Option<String>)
     sf_opts.set(
         "on_close",
         lua.create_function(|lua, ()| {
-            let is_closing = lua
-                .app_data_ref::<FinderState>()
-                .expect("FinderState present")
-                .closing;
+            let is_closing = nvim::state_ref::<FinderState>(lua)?.closing;
             if !is_closing {
                 close_inner(lua)?;
             }
@@ -600,9 +586,7 @@ fn open_mode(lua: &Lua, mode: FinderMode, title: &str, root_arg: Option<String>)
     }
 
     {
-        let mut st = lua
-            .app_data_mut::<FinderState>()
-            .expect("FinderState present");
+        let mut st = nvim::state_mut::<FinderState>(lua)?;
         st.mode = mode;
         st.root = Some(root);
         st.all_files = all_files;

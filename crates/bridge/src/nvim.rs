@@ -5,7 +5,33 @@
 
 use std::rc::Rc;
 
+use anyhow::Context;
 use mlua::prelude::*;
+
+/// Convert an `anyhow::Error` into a `LuaError` while preserving the full context chain.
+pub(crate) fn to_lua_err(err: anyhow::Error) -> LuaError {
+    LuaError::runtime(format!("{err:#}"))
+}
+
+/// Ensure `T` is initialized in `lua`'s `AppData` and return an immutable reference without panicking.
+pub(crate) fn state_ref<T: Default + 'static>(lua: &Lua) -> LuaResult<mlua::AppDataRef<'_, T>> {
+    if lua.app_data_ref::<T>().is_none() {
+        lua.set_app_data(T::default());
+    }
+    lua.app_data_ref::<T>()
+        .context("failed to borrow AppData state")
+        .map_err(to_lua_err)
+}
+
+/// Ensure `T` is initialized in `lua`'s `AppData` and return a mutable reference without panicking.
+pub(crate) fn state_mut<T: Default + 'static>(lua: &Lua) -> LuaResult<mlua::AppDataRefMut<'_, T>> {
+    if lua.app_data_ref::<T>().is_none() {
+        lua.set_app_data(T::default());
+    }
+    lua.app_data_mut::<T>()
+        .context("failed to mutably borrow AppData state")
+        .map_err(to_lua_err)
+}
 
 pub struct NvimApi {
     create_buf: LuaFunction,

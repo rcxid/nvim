@@ -382,14 +382,11 @@ mod tests {
 
     use super::*;
 
-    fn temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
+    fn temp_dir(label: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let dir = std::env::temp_dir().join(format!("nvim_finder_{label}_{nanos}"));
-        fs::create_dir_all(&dir).expect("create temp dir");
-        dir
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
     }
 
     #[test]
@@ -411,15 +408,16 @@ mod tests {
     }
 
     #[test]
-    fn collect_files_skips_ignored_dirs_and_respects_hidden() {
-        let root = temp_dir("collect");
-        fs::create_dir_all(root.join("src/nested")).unwrap();
-        fs::create_dir_all(root.join("target/debug")).unwrap();
-        fs::create_dir_all(root.join(".git/objects")).unwrap();
-        fs::write(root.join("src/nested/main.rs"), "fn main() {}").unwrap();
-        fs::write(root.join("target/debug/out"), "").unwrap();
-        fs::write(root.join(".git/objects/abc"), "").unwrap();
-        fs::write(root.join(".env"), "KEY=VAL").unwrap();
+    fn collect_files_skips_ignored_dirs_and_respects_hidden()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp_dir("collect")?;
+        fs::create_dir_all(root.join("src/nested"))?;
+        fs::create_dir_all(root.join("target/debug"))?;
+        fs::create_dir_all(root.join(".git/objects"))?;
+        fs::write(root.join("src/nested/main.rs"), "fn main() {}")?;
+        fs::write(root.join("target/debug/out"), "")?;
+        fs::write(root.join(".git/objects/abc"), "")?;
+        fs::write(root.join(".env"), "KEY=VAL")?;
 
         let root_str = root.to_string_lossy().to_string();
         let hidden_off = collect_files(&root_str, false);
@@ -429,6 +427,7 @@ mod tests {
         assert_eq!(hidden_on, vec![".env", "src/nested/main.rs"]);
 
         let _ = fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
@@ -451,30 +450,32 @@ mod tests {
     }
 
     #[test]
-    fn read_preview_skips_binary_when_enabled() {
-        let root = temp_dir("binary");
+    fn read_preview_skips_binary_when_enabled() -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp_dir("binary")?;
         let bin_path = root.join("data.bin");
-        fs::write(&bin_path, b"hello\0world").unwrap();
+        fs::write(&bin_path, b"hello\0world")?;
         let text_path = root.join("note.txt");
-        fs::write(&text_path, "hello\nworld\n").unwrap();
+        fs::write(&text_path, "hello\nworld\n")?;
 
-        let bin_res = read_preview_with_options(&bin_path.to_string_lossy(), 10, true).unwrap();
+        let bin_res = read_preview_with_options(&bin_path.to_string_lossy(), 10, true)?;
         assert_eq!(bin_res, PreviewContent::Binary);
 
-        let text_res = read_preview_with_options(&text_path.to_string_lossy(), 10, true).unwrap();
+        let text_res = read_preview_with_options(&text_path.to_string_lossy(), 10, true)?;
         assert_eq!(
             text_res,
             PreviewContent::Text(vec!["hello".into(), "world".into()])
         );
 
         let _ = fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn grep_files_finds_case_insensitive_matches_and_skips_binary() {
-        let root = temp_dir("grep");
-        fs::write(root.join("a.txt"), "Hello World\nsecond line\nhello rust\n").unwrap();
-        fs::write(root.join("b.bin"), b"hello\0world").unwrap();
+    fn grep_files_finds_case_insensitive_matches_and_skips_binary()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp_dir("grep")?;
+        fs::write(root.join("a.txt"), "Hello World\nsecond line\nhello rust\n")?;
+        fs::write(root.join("b.bin"), b"hello\0world")?;
 
         let files = vec!["a.txt".to_string(), "b.bin".to_string()];
         let hits = grep_files(&root.to_string_lossy(), &files, "HELLO", 10);
@@ -490,5 +491,6 @@ mod tests {
         assert!(grep_files(&root.to_string_lossy(), &files, "   ", 10).is_empty());
 
         let _ = fs::remove_dir_all(&root);
+        Ok(())
     }
 }

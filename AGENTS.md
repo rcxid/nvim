@@ -50,6 +50,11 @@ nvim_core_types = { workspace = true }
 ## 4. 代码规范
 
 - **禁止使用递归**：所有树/图/目录遍历等逻辑统一使用显式栈（`Vec`）或循环实现，避免深层数据导致栈溢出。
+- **禁止使用 `.unwrap()` / `.expect()`**（含单元测试 `#[cfg(test)]`）：统一使用 `anyhow` 传递错误上下文；单元测试可直接返回 `anyhow::Result<()>`（或 `Result<(), String>`）并用 `?` 传播。
+  - **静态文案**用直接求值：`.context("error msg")?`
+  - **动态文案**用惰性求值：`.with_context(|| format!("failed to open {path}"))?`
+  - `Option<T>` 同样直接使用 `.context(...)` / `.with_context(...)`，禁止 `.with_context(|| anyhow!(...))`、`.with_context(|| "static")` 与 `.context(format!(...))`。
+  - `bridge` 层统一使用 `nvim::to_lua_err` 将 `anyhow::Error` 转换为保留完整错误链的 `LuaError`。
 - **代码格式化**：提交 Rust 代码前执行 `cargo +nightly fmt`（遵循根目录 `rustfmt.toml`）。
 
 ## 5. 插件与配置约定

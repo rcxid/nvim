@@ -1,5 +1,6 @@
 //! Schema-driven dual-pane Settings UI implemented in Rust via `crate::nvim::NvimApi`.
 
+use anyhow::Context;
 use mlua::prelude::*;
 use nvim_core_types::settings::{PluginSpec, SettingItem, SettingKind, SettingValue};
 
@@ -92,15 +93,13 @@ fn collect_schemas() -> Vec<PluginSpec> {
 }
 
 fn ui_is_open(lua: &Lua) -> bool {
-    ensure_state(lua);
-    let ui_opt = lua
-        .app_data_ref::<SettingsUiState>()
-        .expect("SettingsUiState present")
-        .ui
-        .clone();
-    let Some(ui) = ui_opt else {
+    let Ok(st) = nvim::state_ref::<SettingsUiState>(lua) else {
         return false;
     };
+    let Some(ui) = st.ui.clone() else {
+        return false;
+    };
+    drop(st);
     ui.get::<LuaFunction>("is_open")
         .and_then(|f| f.call::<bool>(()))
         .unwrap_or(false)
@@ -129,17 +128,14 @@ fn current_entry(lua: &Lua) -> LuaResult<Option<Entry>> {
     if !ui_is_open(lua) {
         return Ok(None);
     }
-    let ui = lua
-        .app_data_ref::<SettingsUiState>()
-        .expect("SettingsUiState present")
+    let ui = nvim::state_ref::<SettingsUiState>(lua)?
         .ui
         .clone()
-        .expect("open");
+        .context("settings UI is not open")
+        .map_err(nvim::to_lua_err)?;
     let left_win: i64 = ui.get("left_win")?;
     let (line, _) = nvim::api(lua)?.win_get_cursor(left_win)?;
-    let st = lua
-        .app_data_ref::<SettingsUiState>()
-        .expect("SettingsUiState present");
+    let st = nvim::state_ref::<SettingsUiState>(lua)?;
     Ok(st
         .entries
         .get((line - 1).max(0) as usize)
@@ -150,12 +146,11 @@ fn render_right(lua: &Lua) -> LuaResult<()> {
     if !ui_is_open(lua) {
         return Ok(());
     }
-    let ui = lua
-        .app_data_ref::<SettingsUiState>()
-        .expect("SettingsUiState present")
+    let ui = nvim::state_ref::<SettingsUiState>(lua)?
         .ui
         .clone()
-        .expect("open");
+        .context("settings UI is not open")
+        .map_err(nvim::to_lua_err)?;
     let entry = current_entry(lua)?;
 
     let mut lines: Vec<String> = Vec::new();
@@ -286,12 +281,11 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     if !ui_is_open(lua) {
         return Ok(());
     }
-    let ui = lua
-        .app_data_ref::<SettingsUiState>()
-        .expect("SettingsUiState present")
+    let ui = nvim::state_ref::<SettingsUiState>(lua)?
         .ui
         .clone()
-        .expect("open");
+        .context("settings UI is not open")
+        .map_err(nvim::to_lua_err)?;
     let left_win: i64 = ui.get("left_win")?;
     let prev_line = if preserve_cursor {
         Some(nvim::api(lua)?.win_get_cursor(left_win)?.0)
@@ -379,9 +373,7 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         .position(|e| matches!(e, Some(Entry::Item { .. })))
         .map_or(1, |idx| (idx + 1) as i64);
 
-    lua.app_data_mut::<SettingsUiState>()
-        .expect("SettingsUiState present")
-        .entries = entries;
+    nvim::state_mut::<SettingsUiState>(lua)?.entries = entries;
 
     set_pane_lines(&ui, "left", lines, Some(hls))?;
 
@@ -524,9 +516,7 @@ fn reset_current_inner(lua: &Lua) -> LuaResult<()> {
 fn close_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
     let ui_opt = {
-        let mut st = lua
-            .app_data_mut::<SettingsUiState>()
-            .expect("SettingsUiState present");
+        let mut st = nvim::state_mut::<SettingsUiState>(lua)?;
         st.entries.clear();
         st.ui.take()
     };
@@ -540,12 +530,11 @@ fn close_inner(lua: &Lua) -> LuaResult<()> {
 
 fn open_inner(lua: &Lua) -> LuaResult<()> {
     if ui_is_open(lua) {
-        let ui = lua
-            .app_data_ref::<SettingsUiState>()
-            .expect("SettingsUiState present")
+        let ui = nvim::state_ref::<SettingsUiState>(lua)?
             .ui
             .clone()
-            .expect("open");
+            .context("settings UI is not open")
+            .map_err(nvim::to_lua_err)?;
         let left_win: i64 = ui.get("left_win")?;
         return nvim::api(lua)?.set_current_win(left_win);
     }
@@ -556,9 +545,7 @@ fn open_inner(lua: &Lua) -> LuaResult<()> {
     sf_opts.set(
         "on_close",
         lua.create_function(|lua, ()| {
-            let mut st = lua
-                .app_data_mut::<SettingsUiState>()
-                .expect("SettingsUiState present");
+            let mut st = nvim::state_mut::<SettingsUiState>(lua)?;
             st.ui = None;
             st.entries.clear();
             Ok(())
@@ -613,9 +600,7 @@ fn open_inner(lua: &Lua) -> LuaResult<()> {
     )?;
     api.create_autocmd("CursorMoved", &cursor_opts)?;
 
-    lua.app_data_mut::<SettingsUiState>()
-        .expect("SettingsUiState present")
-        .ui = Some(ui);
+    nvim::state_mut::<SettingsUiState>(lua)?.ui = Some(ui);
     render_left(lua, false)
 }
 

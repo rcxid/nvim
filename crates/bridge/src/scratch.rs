@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use anyhow::Context;
 use mlua::prelude::*;
 use nvim_core_types::settings::SettingValue;
 use nvim_scratch::ScratchFile;
@@ -107,15 +108,13 @@ fn remember_file_type(lua: &Lua, ext: &str) -> LuaResult<()> {
 }
 
 fn ui_is_open(lua: &Lua) -> bool {
-    ensure_state(lua);
-    let ui_opt = lua
-        .app_data_ref::<ScratchState>()
-        .expect("ScratchState present")
-        .ui
-        .clone();
-    let Some(ui) = ui_opt else {
+    let Ok(st) = nvim::state_ref::<ScratchState>(lua) else {
         return false;
     };
+    let Some(ui) = st.ui.clone() else {
+        return false;
+    };
+    drop(st);
     ui.get::<LuaFunction>("is_open")
         .and_then(|f| f.call::<bool>(()))
         .unwrap_or(false)
@@ -144,17 +143,14 @@ fn current_file(lua: &Lua) -> LuaResult<Option<ScratchFile>> {
     if !ui_is_open(lua) {
         return Ok(None);
     }
-    let ui = lua
-        .app_data_ref::<ScratchState>()
-        .expect("ScratchState present")
+    let ui = nvim::state_ref::<ScratchState>(lua)?
         .ui
         .clone()
-        .expect("open");
+        .context("scratch UI is not open")
+        .map_err(nvim::to_lua_err)?;
     let left_win: i64 = ui.get("left_win")?;
     let (line, _) = nvim::api(lua)?.win_get_cursor(left_win)?;
-    let st = lua
-        .app_data_ref::<ScratchState>()
-        .expect("ScratchState present");
+    let st = nvim::state_ref::<ScratchState>(lua)?;
     Ok(st.files.get((line - 1).max(0) as usize).cloned())
 }
 
@@ -162,12 +158,11 @@ fn render_preview(lua: &Lua) -> LuaResult<()> {
     if !ui_is_open(lua) {
         return Ok(());
     }
-    let ui = lua
-        .app_data_ref::<ScratchState>()
-        .expect("ScratchState present")
+    let ui = nvim::state_ref::<ScratchState>(lua)?
         .ui
         .clone()
-        .expect("open");
+        .context("scratch UI is not open")
+        .map_err(nvim::to_lua_err)?;
     let right_buf: i64 = ui.get("right_buf")?;
 
     let Some(file) = current_file(lua)? else {
@@ -218,12 +213,11 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     if !ui_is_open(lua) {
         return Ok(());
     }
-    let ui = lua
-        .app_data_ref::<ScratchState>()
-        .expect("ScratchState present")
+    let ui = nvim::state_ref::<ScratchState>(lua)?
         .ui
         .clone()
-        .expect("open");
+        .context("scratch UI is not open")
+        .map_err(nvim::to_lua_err)?;
     let left_win: i64 = ui.get("left_win")?;
     let prev_line = if preserve_cursor {
         nvim::api(lua)?.win_get_cursor(left_win)?.0
@@ -236,10 +230,7 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     let file_count = files.len();
 
     if files.is_empty() {
-        lua.app_data_mut::<ScratchState>()
-            .expect("ScratchState present")
-            .files
-            .clear();
+        nvim::state_mut::<ScratchState>(lua)?.files.clear();
         let msg = "(no scratch files yet - press n to create)";
         let hls = lua.create_sequence_from([make_hl(lua, 0, 0, msg.len() as i64, "Comment")?])?;
         set_pane_lines(&ui, "left", vec![msg.to_string()], Some(hls))?;
@@ -263,9 +254,7 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         lines.push(line);
     }
 
-    lua.app_data_mut::<ScratchState>()
-        .expect("ScratchState present")
-        .files = files;
+    nvim::state_mut::<ScratchState>(lua)?.files = files;
 
     set_pane_lines(&ui, "left", lines, Some(hls))?;
     let target = prev_line.clamp(1, file_count as i64);
@@ -276,9 +265,7 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
 fn close_inner(lua: &Lua) -> LuaResult<()> {
     ensure_state(lua);
     let ui_opt = {
-        let mut st = lua
-            .app_data_mut::<ScratchState>()
-            .expect("ScratchState present");
+        let mut st = nvim::state_mut::<ScratchState>(lua)?;
         st.files.clear();
         st.ui.take()
     };
@@ -401,12 +388,11 @@ fn delete_selected_inner(lua: &Lua) -> LuaResult<()> {
 
 fn open_list_inner(lua: &Lua) -> LuaResult<()> {
     if ui_is_open(lua) {
-        let ui = lua
-            .app_data_ref::<ScratchState>()
-            .expect("ScratchState present")
+        let ui = nvim::state_ref::<ScratchState>(lua)?
             .ui
             .clone()
-            .expect("open");
+            .context("scratch UI is not open")
+            .map_err(nvim::to_lua_err)?;
         let left_win: i64 = ui.get("left_win")?;
         nvim::api(lua)?.set_current_win(left_win)?;
         return render_list(lua, true);
@@ -419,9 +405,7 @@ fn open_list_inner(lua: &Lua) -> LuaResult<()> {
     sf_opts.set(
         "on_close",
         lua.create_function(|lua, ()| {
-            let mut st = lua
-                .app_data_mut::<ScratchState>()
-                .expect("ScratchState present");
+            let mut st = nvim::state_mut::<ScratchState>(lua)?;
             st.ui = None;
             st.files.clear();
             Ok(())
@@ -484,9 +468,7 @@ fn open_list_inner(lua: &Lua) -> LuaResult<()> {
         api.create_autocmd("CursorMoved", &cursor_opts)?;
     }
 
-    lua.app_data_mut::<ScratchState>()
-        .expect("ScratchState present")
-        .ui = Some(ui);
+    nvim::state_mut::<ScratchState>(lua)?.ui = Some(ui);
     render_list(lua, false)
 }
 
