@@ -9,8 +9,9 @@ use nvim_sdk::nvim;
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
     components::{
-        Input, InputOpts, KeymapCapture, KeymapCaptureOpts, MenuOpts, MultiSelect, MultiSelectItem,
-        MultiSelectOpts, NumberPicker, NumberPickerOpts, PreviewOpts, viewport_rect,
+        Input, InputOpts, KeymapCapture, KeymapCaptureOpts, Menu, MenuOpts, MultiSelect,
+        MultiSelectItem, MultiSelectOpts, NumberPicker, NumberPickerOpts, PreviewOpts,
+        viewport_rect,
     },
     layout::{Size, WinRect},
     renderer::PaneView,
@@ -363,16 +364,22 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
             render_left(lua, true)
         }
         SettingKind::Enum { options } => {
-            let opts = lua.create_table_with_capacity(0, 1)?;
-            opts.set("prompt", format!("{full_id}:"))?;
-            let cb = lua.create_function(move |lua, choice: Option<String>| {
-                if let Some(c) = choice {
-                    setting_set(lua, &plugin_id, &key, &SettingValue::String(c))?;
-                    render_left(lua, true)?;
-                }
-                Ok(())
+            let cur_str = match current {
+                SettingValue::String(ref s) => Some(s.as_str()),
+                _ => None,
+            };
+            let cb = lua.create_function(move |lua, choice: String| {
+                setting_set(lua, &plugin_id, &key, &SettingValue::String(choice))?;
+                render_left(lua, true)
             })?;
-            nvim::api(lua)?.ui_select(options, &opts, cb)
+            let _ = Menu::select(
+                lua,
+                options,
+                cur_str,
+                MenuOpts::default().with_title(full_id),
+                cb,
+            )?;
+            Ok(())
         }
         SettingKind::String => {
             let cb = lua.create_function(move |lua, s: String| {
