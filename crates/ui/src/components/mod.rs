@@ -5,9 +5,11 @@ pub mod input;
 pub mod menu;
 pub mod popup;
 pub mod preview;
+pub mod toast;
 
 pub use confirm::{Confirm, ConfirmOpts};
 pub use input::{Input, InputOpts};
 pub use menu::{Menu, MenuOpts};
 pub use popup::{Popup, PopupOpts};
 pub use preview::{Preview, PreviewOpts};
+pub use toast::{Toast, ToastLevel, ToastOpts, ToastPosition};
