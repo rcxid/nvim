@@ -9,7 +9,8 @@ use nvim_sdk::nvim;
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
     components::{
-        MenuOpts, MultiSelect, MultiSelectItem, MultiSelectOpts, PreviewOpts, viewport_rect,
+        Input, InputOpts, MenuOpts, MultiSelect, MultiSelectItem, MultiSelectOpts, NumberPicker,
+        NumberPickerOpts, PreviewOpts, viewport_rect,
     },
     layout::{Size, WinRect},
     renderer::PaneView,
@@ -374,45 +375,37 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
             nvim::api(lua)?.ui_select(options, &opts, cb)
         }
         SettingKind::String => {
-            let opts = lua.create_table_with_capacity(0, 2)?;
-            opts.set("prompt", format!("{full_id}: "))?;
-            opts.set("default", format_value(&current, &item.kind))?;
-            let cb = lua.create_function(move |lua, input: Option<String>| {
-                if let Some(s) = input {
-                    setting_set(lua, &plugin_id, &key, &SettingValue::String(s))?;
-                    render_left(lua, true)?;
-                }
-                Ok(())
+            let cb = lua.create_function(move |lua, s: String| {
+                setting_set(lua, &plugin_id, &key, &SettingValue::String(s))?;
+                render_left(lua, true)
             })?;
-            nvim::api(lua)?.ui_input(&opts, cb)
+            let _ = Input::prompt(
+                lua,
+                InputOpts::default()
+                    .with_title(full_id)
+                    .with_default(format_value(&current, &item.kind)),
+                cb,
+            )?;
+            Ok(())
         }
         SettingKind::Int { min, max } => {
-            let opts = lua.create_table_with_capacity(0, 2)?;
-            opts.set("prompt", format!("{full_id}: "))?;
-            opts.set("default", format_value(&current, &item.kind))?;
-            let cb = lua.create_function(move |lua, input: Option<String>| {
-                let Some(raw) = input else {
-                    return Ok(());
-                };
-                let Ok(num) = raw.trim().parse::<i64>() else {
-                    return nvim::api(lua)?.notify_warn("nvim_core: expected an integer value");
-                };
-                if let Some(lo) = min {
-                    if num < lo {
-                        return nvim::api(lua)?
-                            .notify_warn(&format!("nvim_core: value must be >= {lo}"));
-                    }
-                }
-                if let Some(hi) = max {
-                    if num > hi {
-                        return nvim::api(lua)?
-                            .notify_warn(&format!("nvim_core: value must be <= {hi}"));
-                    }
-                }
+            let cur_num = match current {
+                SettingValue::Int(n) => n,
+                _ => min.unwrap_or(0),
+            };
+            let cb = lua.create_function(move |lua, num: i64| {
                 setting_set(lua, &plugin_id, &key, &SettingValue::Int(num))?;
                 render_left(lua, true)
             })?;
-            nvim::api(lua)?.ui_input(&opts, cb)
+            let _ = NumberPicker::open(
+                lua,
+                NumberPickerOpts::default()
+                    .with_title(full_id)
+                    .with_value(cur_num)
+                    .with_bounds(min, max),
+                cb,
+            )?;
+            Ok(())
         }
         SettingKind::Keymap { .. } => {
             let mut default_str = format_value(&current, &item.kind);

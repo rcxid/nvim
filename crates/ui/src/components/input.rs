@@ -1,10 +1,12 @@
 //! Single-line editable prompt input component built on [`Popup`].
 
+use std::{cell::Cell, rc::Rc};
+
 use mlua::prelude::*;
 use nvim_sdk::nvim;
 
 use crate::{
-    components::popup::{Popup, PopupOpts},
+    components::popup::{Popup, PopupOpts, viewport_rect},
     layout::WinRect,
 };
 
@@ -167,5 +169,77 @@ impl Input {
     /// Close the input popup.
     pub fn close(&self, lua: &Lua) -> LuaResult<()> {
         self.popup.close(lua)
+    }
+
+    /// Open a centered single-line modal input dialog.
+    /// Invokes `on_submit(value: string)` on `<CR>`, and closes cleanly on `<Esc>` / `q` / `WinClosed`.
+    pub fn prompt(lua: &Lua, opts: InputOpts, on_submit: LuaFunction) -> LuaResult<Self> {
+        let vp = viewport_rect(lua)?;
+        let min_w = opts
+            .default
+            .chars()
+            .count()
+            .max(opts.title.as_deref().map_or(20, |t| t.chars().count()))
+            + opts.prompt.chars().count()
+            + 8;
+        let max_w = usize::try_from((vp.width - 6).max(36)).unwrap_or(60);
+        // safe: clamped to `36..=max_w` where `max_w <= vp.width`.
+        let width = min_w.clamp(36, max_w.max(36)) as i64;
+        let height = 1;
+        let rect = WinRect {
+            row: ((vp.height - height) / 2).max(0),
+            col: ((vp.width - width) / 2).max(0),
+            width,
+            height,
+        };
+
+        let input = Self::open(lua, rect, opts)?;
+        let closed = Rc::new(Cell::new(false));
+        let augroup = nvim::api(lua)?.create_augroup(
+            lua,
+            &format!("NvimCoreInputPrompt_{}", input.popup.buf),
+            true,
+        )?;
+
+        let close_only = {
+            let input = input.clone();
+            let closed = Rc::clone(&closed);
+            lua.create_function(move |lua, ()| {
+                if closed.replace(true) {
+                    return Ok(());
+                }
+                if let Ok(api) = nvim::api(lua) {
+                    let _ = api.cmd("stopinsert");
+                    let _ = api.del_augroup_by_id(augroup);
+                }
+                input.close(lua)
+            })?
+        };
+
+        let submit = {
+            let close_fn = close_only.clone();
+            lua.create_function(move |_, value: String| {
+                close_fn.call::<()>(())?;
+                on_submit.call::<()>(value)
+            })?
+        };
+
+        input.on_submit(lua, submit)?;
+        input.on_cancel(lua, close_only.clone())?;
+
+        let win_id = input.popup.win;
+        let win_closed_cb = lua.create_function(move |_, ev: LuaTable| {
+            let matched: Option<String> = ev.get("match")?;
+            if matched.and_then(|s| s.parse::<i64>().ok()) == Some(win_id) {
+                close_only.call::<()>(())?;
+            }
+            Ok(())
+        })?;
+        let ev_opts = lua.create_table_with_capacity(0, 2)?;
+        ev_opts.set("group", augroup)?;
+        ev_opts.set("callback", win_closed_cb)?;
+        nvim::api(lua)?.create_autocmd("WinClosed", &ev_opts)?;
+
+        Ok(input)
     }
 }
