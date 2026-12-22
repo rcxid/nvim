@@ -130,7 +130,7 @@ fn render_confirm(
     popup.set_view(lua, &view)
 }
 
-fn hide_cursor(lua: &Lua) -> LuaResult<Option<String>> {
+pub(crate) fn hide_cursor(lua: &Lua) -> LuaResult<Option<String>> {
     let api = nvim::api(lua)?;
     let prev = api.get_global_str(lua, "guicursor").ok();
     let vim: LuaTable = lua.globals().get("vim")?;
@@ -144,7 +144,7 @@ fn hide_cursor(lua: &Lua) -> LuaResult<Option<String>> {
     Ok(prev)
 }
 
-fn restore_cursor(lua: &Lua, prev: &Option<String>) {
+pub(crate) fn restore_cursor(lua: &Lua, prev: &Option<String>) {
     if let Some(gc) = prev {
         if let Ok(api) = nvim::api(lua) {
             let _ = api.set_global_option(lua, "guicursor", gc.as_str());

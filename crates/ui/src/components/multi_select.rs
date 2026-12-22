@@ -10,7 +10,10 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::nvim;
 
 use crate::{
-    components::popup::{Popup, PopupOpts, viewport_rect},
+    components::{
+        confirm::{hide_cursor, restore_cursor},
+        popup::{Popup, PopupOpts, viewport_rect},
+    },
     layout::WinRect,
     renderer::PaneView,
 };
@@ -145,6 +148,7 @@ impl MultiSelect {
         let state = Rc::new(RefCell::new(items));
         let cursor = Rc::new(Cell::new(0usize));
         let closed = Rc::new(Cell::new(false));
+        let prev_guicursor = hide_cursor(lua)?;
         let augroup = nvim::api(lua)?.create_augroup(
             lua,
             &format!("NvimCoreMultiSelect_{}", popup.buf),
@@ -160,6 +164,7 @@ impl MultiSelect {
                 if closed.replace(true) {
                     return Ok(());
                 }
+                restore_cursor(lua, &prev_guicursor);
                 if let Ok(api) = nvim::api(lua) {
                     let _ = api.del_augroup_by_id(augroup);
                 }
