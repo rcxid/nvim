@@ -31,6 +31,24 @@ pub const BUILTIN_ITEMS: &[DockItemSpec] = &[
         text: "[Term]",
     },
     DockItemSpec {
+        id: "finder",
+        kind: DockItemKind::Action,
+        icon: "󰍉",
+        text: "[Find]",
+    },
+    DockItemSpec {
+        id: "scratch",
+        kind: DockItemKind::Action,
+        icon: "󱓧",
+        text: "[Scratch]",
+    },
+    DockItemSpec {
+        id: "settings",
+        kind: DockItemKind::Action,
+        icon: "󰒓",
+        text: "[Config]",
+    },
+    DockItemSpec {
         id: "mode",
         kind: DockItemKind::Info,
         icon: "",
@@ -251,14 +269,20 @@ pub struct DockRenderData {
     pub warnings: i64,
     pub filetype: String,
     pub cursor_text: String,
+    pub active_actions: Vec<String>,
 }
 
-fn render_action(spec: &DockItemSpec, nerd_font: bool) -> String {
+fn render_action(spec: &DockItemSpec, nerd_font: bool, is_active: bool) -> String {
     let label = if nerd_font { spec.icon } else { spec.text };
-    format!(
+    let body = format!(
         "%@v:lua.require'nvim_core'.dock.click_{}@ {label} %X",
         spec.id
-    )
+    );
+    if is_active {
+        format!("%#NvimCoreDockActionActive#{body}%#StatusLine#")
+    } else {
+        body
+    }
 }
 
 fn render_info_item(spec: &DockItemSpec, data: &DockRenderData, cfg: &DockLayoutConfig) -> String {
@@ -316,7 +340,10 @@ fn render_slot(
             continue;
         };
         let chunk = match spec.kind {
-            DockItemKind::Action => render_action(spec, cfg.nerd_font),
+            DockItemKind::Action => {
+                let is_active = data.active_actions.iter().any(|id| id == spec.id);
+                render_action(spec, cfg.nerd_font, is_active)
+            }
             DockItemKind::Info => render_info_item(spec, data, cfg),
         };
         if !chunk.is_empty() {
@@ -402,9 +429,11 @@ mod tests {
             warnings: 0,
             filetype: "rust".into(),
             cursor_text: "10:2 50%".into(),
+            active_actions: vec!["tree".into()],
         };
         let out = compose_dock(&data, &cfg);
         assert!(out.contains("click_tree"));
+        assert!(out.contains("NvimCoreDockActionActive"));
         assert!(out.contains("click_terminal"));
         assert!(out.contains("main"));
         assert!(out.contains("%<src/lib.rs"));
@@ -430,6 +459,7 @@ mod tests {
             warnings: 0,
             filetype: String::new(),
             cursor_text: "1:1 100%".into(),
+            active_actions: Vec::new(),
         };
         let out = compose_dock(&data, &cfg);
         assert!(out.contains("[Tree]"));

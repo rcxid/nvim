@@ -30,7 +30,9 @@ pub fn plugin_spec() -> PluginSpec {
             SettingItem {
                 key: keys::LEFT_ITEMS.key.into(),
                 label: "Left action items".into(),
-                description: "Action buttons displayed in the left dock zone (e.g. tree).".into(),
+                description:
+                    "Action buttons displayed in the left dock zone (tree, finder, scratch, settings, terminal)."
+                        .into(),
                 kind: SettingKind::StringList,
                 default: str_list(&["tree"]),
             },
@@ -55,8 +57,9 @@ pub fn plugin_spec() -> PluginSpec {
             SettingItem {
                 key: keys::RIGHT_ITEMS.key.into(),
                 label: "Right action items".into(),
-                description: "Action buttons displayed in the right dock zone (e.g. terminal)."
-                    .into(),
+                description:
+                    "Action buttons displayed in the right dock zone (tree, finder, scratch, settings, terminal)."
+                        .into(),
                 kind: SettingKind::StringList,
                 default: str_list(&["terminal"]),
             },

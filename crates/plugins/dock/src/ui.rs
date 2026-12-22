@@ -61,6 +61,14 @@ fn define_highlights(lua: &Lua) -> LuaResult<()> {
         div_spec.set("fg", fg)?;
     }
     let _ = set_hl.call::<()>((0, "NvimCoreDockSeparator", div_spec));
+
+    let active_spec = lua.create_table_with_capacity(0, 3)?;
+    if let Ok(bg) = sl_hl.get::<i64>("bg") {
+        active_spec.set("bg", bg)?;
+    }
+    active_spec.set("fg", "#61afef")?;
+    active_spec.set("bold", true)?;
+    let _ = set_hl.call::<()>((0, "NvimCoreDockActionActive", active_spec));
     Ok(())
 }
 
@@ -343,6 +351,30 @@ fn read_layout_config(lua: &Lua) -> LuaResult<DockLayoutConfig> {
     })
 }
 
+fn collect_active_actions(lua: &Lua) -> Vec<String> {
+    let mut active = Vec::new();
+    if let Ok(Some(tree_tbl)) = require_core_module(lua, "tree") {
+        if let Ok(width_fn) = tree_tbl.get::<LuaFunction>("width") {
+            if width_fn.call::<i64>(()).unwrap_or(0) > 0 {
+                active.push("tree".to_string());
+            }
+        }
+    }
+    if let Ok(api) = nvim::api(lua) {
+        let has_term = tabpage_wins(lua).into_iter().any(|w| {
+            api.win_get_buf(w).ok().is_some_and(|b| {
+                api.get_buf_option_str(lua, b, "buftype")
+                    .unwrap_or_default()
+                    == "terminal"
+            })
+        });
+        if has_term {
+            active.push("terminal".to_string());
+        }
+    }
+    active
+}
+
 fn render_inner(lua: &Lua) -> LuaResult<String> {
     let target = resolve_target(lua)?;
     let cfg = read_layout_config(lua)?;
@@ -358,6 +390,7 @@ fn render_inner(lua: &Lua) -> LuaResult<String> {
     };
     let branch = nvim::state_ref::<DockState>(lua)?.cached_branch.clone();
     let cursor_text = get_cursor_text(lua, target.win, target.buf);
+    let active_actions = collect_active_actions(lua);
 
     let data = DockRenderData {
         mode,
@@ -368,14 +401,15 @@ fn render_inner(lua: &Lua) -> LuaResult<String> {
         warnings: diag.warnings,
         filetype,
         cursor_text,
+        active_actions,
     };
     Ok(compose_dock(&data, &cfg))
 }
 
-fn invoke_plugin_toggle(lua: &Lua, plugin_name: &str) -> LuaResult<()> {
+fn invoke_plugin_fn(lua: &Lua, plugin_name: &str, fn_name: &str) -> LuaResult<()> {
     if let Some(tbl) = require_core_module(lua, plugin_name)? {
-        if let Ok(toggle_fn) = tbl.get::<LuaFunction>("toggle") {
-            let _ = toggle_fn.call::<()>(());
+        if let Ok(f) = tbl.get::<LuaFunction>(fn_name) {
+            let _ = f.call::<()>(());
         }
     }
     Ok(())
@@ -449,11 +483,23 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
     tbl.set(
         "click_tree",
-        lua.create_function(|lua, ()| invoke_plugin_toggle(lua, "tree"))?,
+        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "tree", "toggle"))?,
     )?;
     tbl.set(
         "click_terminal",
-        lua.create_function(|lua, ()| invoke_plugin_toggle(lua, "terminal"))?,
+        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "terminal", "toggle"))?,
+    )?;
+    tbl.set(
+        "click_finder",
+        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "finder", "find_files"))?,
+    )?;
+    tbl.set(
+        "click_scratch",
+        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "scratch", "toggle_list"))?,
+    )?;
+    tbl.set(
+        "click_settings",
+        lua.create_function(|lua, ()| invoke_plugin_fn(lua, "settings_ui", "toggle"))?,
     )?;
     Ok(tbl)
 }

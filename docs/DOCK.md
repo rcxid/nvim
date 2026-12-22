@@ -1,6 +1,6 @@
 # `dock` 插件设计方案（v1）
 
-> 状态：**已确认待开发**  
+> 状态：**已完成（v1）**  
 > 目标：使用 Rust 重写全局底部状态栏（`laststatus = 3`），参考 Zed 底部状态栏的**三区域（信息区再分左右，共 4 槽）**结构，复用现有 `PluginSpec` + `settings.toml` + `:NvimCoreSettings` 体系，做到**展示内容、顺序与开关全部可配置、不写死在渲染逻辑里**，并支持左侧/右侧功能区鼠标点击触发插件动作。
 
 ---
@@ -70,6 +70,9 @@ crates/plugins/dock/
 |---|---|---|---|
 | `tree` | `󰙅` | `[Tree]` | `core.tree.toggle()` |
 | `terminal` | `` | `[Term]` | `core.terminal.toggle()` |
+| `finder` | `󰍉` | `[Find]` | `core.finder.find_files()` |
+| `scratch` | `󱓧` | `[Scratch]` | `core.scratch.toggle_list()` |
+| `settings` | `󰒓` | `[Config]` | `core.settings_ui.toggle()` |
 
 ### 4.2 信息项（`Info`）
 
