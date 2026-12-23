@@ -9,9 +9,9 @@ use nvim_sdk::nvim;
 use nvim_ui::{
     builder::{MountedView, View, ViewLayout},
     components::{
-        Input, InputOpts, KeymapCapture, KeymapCaptureOpts, Menu, MenuOpts, MultiSelect,
-        MultiSelectItem, MultiSelectOpts, NumberPicker, NumberPickerOpts, PreviewOpts,
-        viewport_rect,
+        Input, InputOpts, KeymapCapture, KeymapCaptureOpts, ListEditor, ListEditorOpts, Menu,
+        MenuOpts, MultiSelect, MultiSelectItem, MultiSelectOpts, NumberPicker, NumberPickerOpts,
+        PreviewOpts, viewport_rect,
     },
     layout::{Size, WinRect},
     renderer::PaneView,
@@ -339,15 +339,6 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     render_right(lua)
 }
 
-fn parse_csv_list(input: &str) -> Vec<String> {
-    input
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .collect()
-}
-
 fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
     let Some(Entry::Item { spec, item }) = current_entry(lua)? else {
         return Ok(());
@@ -448,22 +439,23 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
                 )?;
                 return Ok(());
             }
-            let opts = lua.create_table_with_capacity(0, 2)?;
-            opts.set("prompt", format!("{full_id} (comma-separated): "))?;
-            opts.set("default", format_value(&current, &item.kind))?;
-            let cb = lua.create_function(move |lua, input: Option<String>| {
-                if let Some(raw) = input {
-                    setting_set(
-                        lua,
-                        &plugin_id,
-                        &key,
-                        &SettingValue::StringList(parse_csv_list(&raw)),
-                    )?;
-                    render_left(lua, true)?;
-                }
-                Ok(())
+            let cur_items = match current {
+                SettingValue::StringList(list) => list,
+                SettingValue::String(s) if !s.is_empty() => vec![s],
+                _ => Vec::new(),
+            };
+            let cb = lua.create_function(move |lua, updated: Vec<String>| {
+                setting_set(lua, &plugin_id, &key, &SettingValue::StringList(updated))?;
+                render_left(lua, true)
             })?;
-            nvim::api(lua)?.ui_input(&opts, cb)
+            let _ = ListEditor::open(
+                lua,
+                ListEditorOpts::default()
+                    .with_title(full_id)
+                    .with_items(cur_items),
+                cb,
+            )?;
+            Ok(())
         }
     }
 }

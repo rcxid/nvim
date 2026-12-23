@@ -3,6 +3,7 @@
 pub mod confirm;
 pub mod input;
 pub mod keymap_capture;
+pub mod list_editor;
 pub mod menu;
 pub mod multi_select;
 pub mod number_picker;
@@ -13,6 +14,7 @@ pub mod toast;
 pub use confirm::{Confirm, ConfirmOpts};
 pub use input::{Input, InputOpts};
 pub use keymap_capture::{KeymapCapture, KeymapCaptureOpts};
+pub use list_editor::{ListEditor, ListEditorOpts};
 pub use menu::{Menu, MenuOpts};
 pub use multi_select::{MultiSelect, MultiSelectItem, MultiSelectOpts};
 pub use number_picker::{NumberPicker, NumberPickerOpts};
