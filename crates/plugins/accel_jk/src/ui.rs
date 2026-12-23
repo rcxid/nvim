@@ -25,22 +25,7 @@ fn should_accelerate(lua: &Lua) -> bool {
     let Ok(api) = nvim::api(lua) else {
         return false;
     };
-    if api.v_count().unwrap_or(0) > 0 {
-        return false;
-    }
-    let Ok(buf) = api.get_current_buf() else {
-        return false;
-    };
-    let buftype = api
-        .get_buf_option_str(lua, buf, "buftype")
-        .unwrap_or_default();
-    if !buftype.is_empty() {
-        return false;
-    }
-    let filetype = api
-        .get_buf_option_str(lua, buf, "filetype")
-        .unwrap_or_default();
-    filetype != "nvim_core_tree"
+    api.v_count().unwrap_or(0) == 0
 }
 
 fn step_expr(lua: &Lua, dir: AccelDirection) -> LuaResult<String> {

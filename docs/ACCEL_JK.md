@@ -22,7 +22,7 @@
 
 - **时间窗重置**：记录上次触发的 `Instant` 与方向；两次按键间隔超过 `reset_ms`（默认 `150ms`）或切换方向（`j` ↔ `k`）时立即重置回第 1 步（`1` 行）。
 - **透传原生 `count`**：`vim.v.count > 0`（如 `5j`、`10k`）时不做加速，直接透传原生按键。
-- **仅作用于普通编辑区**：仅在 `buftype == ""` 且 `filetype != "nvim_core_tree"` 时启用加速，不干扰 `tree`、`finder`、`settings_ui`、`terminal` 等界面。
+- **全局生效**：作用于所有未覆盖 buffer-local `j` / `k` 的窗口（含普通编辑区、`tree`、`settings_ui` 等）。
 - **视觉行移动**：使用 `expr = true` 映射返回 `gj` / `gk`（或 `<step>gj` / `<step>gk`），原生兼容 `n` / `x` 模式及软折行。
 
 ## 3. Settings Schema 与用户命令
