@@ -8,6 +8,13 @@ use std::rc::Rc;
 use anyhow::Context;
 use mlua::prelude::*;
 
+/// Screen coordinates returned by `vim.fn.getmousepos()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MousePos {
+    pub screenrow: i64,
+    pub screencol: i64,
+}
+
 /// LSP diagnostic error and warning counts for a buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiagCounts {
@@ -72,6 +79,8 @@ pub struct NvimApi {
     get_current_win: LuaFunction,
     set_current_win: LuaFunction,
     get_current_buf: LuaFunction,
+    set_current_buf: LuaFunction,
+    buf_delete: LuaFunction,
     list_wins: LuaFunction,
     list_bufs: LuaFunction,
     list_uis: LuaFunction,
@@ -106,6 +115,9 @@ pub struct NvimApi {
     fn_prompt_setprompt: LuaFunction,
     fn_getcharstr: LuaFunction,
     fn_keytrans: LuaFunction,
+    fn_getmousepos: LuaFunction,
+    fn_strdisplaywidth: LuaFunction,
+    fn_strcharpart: LuaFunction,
     diagnostic_count: LuaFunction,
     diagnostic_err_key: i64,
     diagnostic_warn_key: i64,
@@ -151,6 +163,8 @@ impl NvimApi {
             get_current_win: api.get("nvim_get_current_win")?,
             set_current_win: api.get("nvim_set_current_win")?,
             get_current_buf: api.get("nvim_get_current_buf")?,
+            set_current_buf: api.get("nvim_set_current_buf")?,
+            buf_delete: api.get("nvim_buf_delete")?,
             list_wins: api.get("nvim_list_wins")?,
             list_bufs: api.get("nvim_list_bufs")?,
             list_uis: api.get("nvim_list_uis")?,
@@ -185,6 +199,9 @@ impl NvimApi {
             fn_prompt_setprompt: vfn.get("prompt_setprompt")?,
             fn_getcharstr: vfn.get("getcharstr")?,
             fn_keytrans: vfn.get("keytrans")?,
+            fn_getmousepos: vfn.get("getmousepos")?,
+            fn_strdisplaywidth: vfn.get("strdisplaywidth")?,
+            fn_strcharpart: vfn.get("strcharpart")?,
             diagnostic_count: diagnostic.get("count")?,
             diagnostic_err_key: severity.get("ERROR").unwrap_or(1),
             diagnostic_warn_key: severity.get("WARN").unwrap_or(2),
@@ -331,6 +348,30 @@ impl NvimApi {
 
     pub fn get_current_buf(&self) -> LuaResult<i64> {
         self.get_current_buf.call(())
+    }
+
+    pub fn set_current_buf(&self, buf: i64) -> LuaResult<()> {
+        self.set_current_buf.call(buf)
+    }
+
+    pub fn buf_delete(&self, buf: i64, opts: &LuaTable) -> LuaResult<()> {
+        self.buf_delete.call((buf, opts))
+    }
+
+    pub fn getmousepos(&self) -> LuaResult<MousePos> {
+        let tbl: LuaTable = self.fn_getmousepos.call(())?;
+        Ok(MousePos {
+            screenrow: tbl.get("screenrow").unwrap_or(0),
+            screencol: tbl.get("screencol").unwrap_or(0),
+        })
+    }
+
+    pub fn strdisplaywidth(&self, text: &str) -> LuaResult<i64> {
+        self.fn_strdisplaywidth.call(text)
+    }
+
+    pub fn strcharpart(&self, text: &str, start: i64, count: i64) -> LuaResult<String> {
+        self.fn_strcharpart.call((text, start, count))
     }
 
     pub fn list_wins(&self) -> LuaResult<Vec<i64>> {

@@ -6,7 +6,7 @@ vim.g.maplocalleader = " "
 require("config.options")
 require("config.keymaps")
 require("config.lsp").setup()
-require("config.tabline").setup()
+require("nvim_core").tabline.setup()
 require("nvim_core").dock.setup()
 require("nvim_core").session.setup()
 require("nvim_core").tree.setup()

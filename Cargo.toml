@@ -25,6 +25,7 @@ nvim_scratch = { path = "crates/plugins/scratch" }
 nvim_sdk = { path = "crates/sdk" }
 nvim_session = { path = "crates/plugins/session" }
 nvim_settings_ui = { path = "crates/plugins/settings_ui" }
+nvim_tabline = { path = "crates/plugins/tabline" }
 nvim_terminal = { path = "crates/plugins/terminal" }
 nvim_tree = { path = "crates/plugins/tree" }
 nvim_ui = { path = "crates/ui" }
