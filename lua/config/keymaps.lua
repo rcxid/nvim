@@ -1,16 +1,5 @@
--- Register per-plugin actions, fallback keymaps, and user commands.
-local modules = {
-  "comment",
-  "tree",
-  "scratch",
-  "finder",
-  "terminal",
-  "settings",
-}
+-- Fallback Vim-style mappings (plugin user commands and actions self-register in Rust).
+require("config.keymaps.comment")
 
-for _, name in ipairs(modules) do
-  require("config.keymaps." .. name)
-end
-
--- Apply all keymaps from settings.toml + schema defaults once every action is registered.
+-- Apply all keymaps from settings.toml + schema defaults once nvim_core is initialized.
 require("nvim_core").settings.reload()

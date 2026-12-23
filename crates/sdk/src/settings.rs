@@ -11,7 +11,10 @@ use nvim_core_types::settings::{
     PluginSpec, SettingItem, SettingKey, SettingKind, SettingValue, SettingValueType,
 };
 
-use crate::{nvim, plugin::Plugin};
+use crate::{
+    nvim,
+    plugin::{CommandSpec, Plugin},
+};
 
 #[derive(Debug, Clone)]
 pub struct ConflictEntry {
@@ -546,5 +549,18 @@ impl Plugin for SettingsPlugin {
 
     fn build(lua: &Lua) -> LuaResult<LuaTable> {
         build(lua)
+    }
+
+    fn commands() -> Vec<CommandSpec> {
+        vec![CommandSpec::simple(
+            "NvimCoreReloadSettings",
+            "Reload nvim_core settings.toml and reapply keymaps",
+            |lua, _| {
+                load_inner(lua)?;
+                apply_keymaps_inner(lua)?;
+                let path = config_path_str(lua)?;
+                nvim::api(lua)?.notify_info(&format!("nvim_core: settings reloaded from {path}"))
+            },
+        )]
     }
 }

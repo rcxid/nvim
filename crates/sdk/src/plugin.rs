@@ -16,6 +16,60 @@ impl ActionSpec {
     }
 }
 
+/// Declarative user command published by a plugin via `Plugin::commands()`.
+#[derive(Clone, Copy)]
+pub struct CommandSpec {
+    pub name: &'static str,
+    pub desc: &'static str,
+    pub range: bool,
+    pub optional_arg: bool,
+    pub handler: fn(&Lua, &LuaTable) -> LuaResult<()>,
+}
+
+impl CommandSpec {
+    pub const fn simple(
+        name: &'static str,
+        desc: &'static str,
+        handler: fn(&Lua, &LuaTable) -> LuaResult<()>,
+    ) -> Self {
+        Self {
+            name,
+            desc,
+            range: false,
+            optional_arg: false,
+            handler,
+        }
+    }
+
+    pub const fn with_range(
+        name: &'static str,
+        desc: &'static str,
+        handler: fn(&Lua, &LuaTable) -> LuaResult<()>,
+    ) -> Self {
+        Self {
+            name,
+            desc,
+            range: true,
+            optional_arg: false,
+            handler,
+        }
+    }
+
+    pub const fn with_optional_arg(
+        name: &'static str,
+        desc: &'static str,
+        handler: fn(&Lua, &LuaTable) -> LuaResult<()>,
+    ) -> Self {
+        Self {
+            name,
+            desc,
+            range: false,
+            optional_arg: true,
+            handler,
+        }
+    }
+}
+
 /// Unified contract implemented by every `nvim_core` module/plugin.
 pub trait Plugin {
     const NAME: &'static str;
@@ -34,6 +88,10 @@ pub trait Plugin {
         Vec::new()
     }
 
+    fn commands() -> Vec<CommandSpec> {
+        Vec::new()
+    }
+
     fn settings(lua: &Lua) -> crate::settings::PluginSettings<'_> {
         crate::settings::PluginSettings::new(lua, Self::NAME)
     }
@@ -46,6 +104,7 @@ pub struct ModuleEntry {
     pub schema: fn() -> Option<PluginSpec>,
     pub dock_items: fn() -> Vec<DockItemSpec>,
     pub actions: fn() -> Vec<ActionSpec>,
+    pub commands: fn() -> Vec<CommandSpec>,
 }
 
 impl ModuleEntry {
@@ -56,6 +115,7 @@ impl ModuleEntry {
             schema: P::schema,
             dock_items: P::dock_items,
             actions: P::actions,
+            commands: P::commands,
         }
     }
 }

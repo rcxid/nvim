@@ -12,7 +12,7 @@ pub use core::{
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
-use nvim_sdk::plugin::{ActionSpec, Plugin};
+use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin};
 
 pub struct FinderPlugin;
 
@@ -41,6 +41,21 @@ impl Plugin for FinderPlugin {
         vec![
             ActionSpec::new(keys::FILES.key, ui::find_files),
             ActionSpec::new(keys::GREP.key, ui::live_grep),
+        ]
+    }
+
+    fn commands() -> Vec<CommandSpec> {
+        vec![
+            CommandSpec::simple(
+                "NvimCoreFinderFiles",
+                "Open nvim_core fuzzy file finder",
+                |lua, _| ui::find_files(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreFinderGrep",
+                "Open nvim_core live grep content search",
+                |lua, _| ui::live_grep(lua),
+            ),
         ]
     }
 }

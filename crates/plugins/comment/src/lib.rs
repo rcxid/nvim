@@ -10,7 +10,7 @@ use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
 use nvim_sdk::{
     nvim,
-    plugin::{ActionSpec, Plugin},
+    plugin::{ActionSpec, CommandSpec, Plugin},
 };
 
 fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {
@@ -101,5 +101,17 @@ impl Plugin for CommentPlugin {
 
     fn actions() -> Vec<ActionSpec> {
         vec![ActionSpec::new(keys::TOGGLE_LINE.key, toggle_line_action)]
+    }
+
+    fn commands() -> Vec<CommandSpec> {
+        vec![CommandSpec::with_range(
+            "NvimCoreComment",
+            "Toggle line comments using nvim_core",
+            |lua, opts| {
+                let line1: i64 = opts.get("line1")?;
+                let line2: i64 = opts.get("line2")?;
+                toggle_range_inner(lua, line1, line2)
+            },
+        )]
     }
 }

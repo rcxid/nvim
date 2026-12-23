@@ -587,6 +587,14 @@ fn open_inner(lua: &Lua) -> LuaResult<()> {
     render_left(lua, false)
 }
 
+pub fn toggle(lua: &Lua) -> LuaResult<()> {
+    if mounted_view(lua).is_some() {
+        close_inner(lua)
+    } else {
+        open_inner(lua)
+    }
+}
+
 pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
     tbl.set(
@@ -599,15 +607,6 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
     tbl.set("close", lua.create_function(|lua, ()| close_inner(lua))?)?;
     tbl.set("open", lua.create_function(|lua, ()| open_inner(lua))?)?;
-    tbl.set(
-        "toggle",
-        lua.create_function(|lua, ()| {
-            if mounted_view(lua).is_some() {
-                close_inner(lua)
-            } else {
-                open_inner(lua)
-            }
-        })?,
-    )?;
+    tbl.set("toggle", lua.create_function(|lua, ()| toggle(lua))?)?;
     Ok(tbl)
 }

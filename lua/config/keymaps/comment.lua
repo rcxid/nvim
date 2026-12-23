@@ -14,7 +14,3 @@ end
 
 map("n", "gcc", comment_current_line, { desc = "Toggle comment (current line, Rust)" })
 map("x", "gc", comment_visual_selection, { desc = "Toggle comment (visual selection, Rust)" })
-
-vim.api.nvim_create_user_command("NvimCoreComment", function(opts)
-  core.comment.toggle_range(opts.line1, opts.line2)
-end, { range = true, desc = "Toggle line comments using nvim_core" })

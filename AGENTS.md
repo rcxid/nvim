@@ -70,6 +70,7 @@ nvim_core_types = { workspace = true }
 - **Plugin ID 单一数据源**：每个带配置的插件 crate 在 `src/lib.rs` 中定义 `pub const PLUGIN_ID: &str = "...";`，供 `plugin_spec()` 与 `impl Plugin { const NAME: &'static str = crate::PLUGIN_ID; }` 复用；插件内部读写自身配置统一使用 `XxxPlugin::settings(lua)`（返回 `nvim_sdk::settings::PluginSettings<'_>`），禁止硬编码 `plugin_id` 字符串。仅 `settings_ui` 等按 `PluginSpec` 动态读写的通用代码直接调用 `settings::get_value` / `settings::set_value`。
 - **通用模块禁止耦合业务插件**：`settings_ui`、`crates/ui`、`crates/sdk` 等通用层禁止硬编码具体业务插件 ID 或 key（如 `if plugin_id == "dock"`）；跨插件扩展必须通过 `Plugin` trait hook、`nvim_sdk` 通用注册表（如 `settings::register_options` / `dock::register_items`）在 `crates/bridge` 中统一组装注入。
 - **快捷键动作纯 Rust 自注册**：业务插件的可配置快捷键动作优先通过 `Plugin::actions() -> Vec<ActionSpec>` 在 Rust 侧声明（复用 `keys::XXX.key` 与 Rust 函数指针），由 `crates/bridge` 汇总并调用 `nvim_sdk::settings::register_actions`，避免 `Rust -> Lua -> Rust` 转发。`settings.register_action` 仅保留给纯 Lua 自定义动作或覆写。
+- **用户命令纯 Rust 自注册**：所有 `:NvimCore*` 用户命令统一通过 `Plugin::commands() -> Vec<CommandSpec>` 在 Rust 侧声明，由 `crates/bridge` 在初始化时统一调用 `api.create_user_command` 注册，禁止在 `lua/` 中重复编写插件命令注册代码。
 - **禁止插件直接调用 `lua.globals().get(...)`**：`crates/plugins/*` 与 `crates/ui` 禁止直接通过 `lua.globals().get("vim")`（或 `"os"` / `"package"`）获取 Neovim / Lua 模块；必须统一封装到 `nvim_sdk::nvim::NvimApi` 中缓存复用，并通过 `nvim::api(lua)?` 调用。
 - **优先使用 Rust 标准库 / Crate**：除 Neovim 提供的宿主 `vim` API 外，凡能用 Rust 标准库或 crate 解决的能力（如日期时间 `chrono`），禁止调用 Lua 标准库模块（如 `os`）。
 - **线程安全**：后续引入后台线程时，禁止在子线程直接调用 Lua 或 Neovim API，需通过 `vim.uv.new_async()` 回到主线程执行。

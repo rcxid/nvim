@@ -4,7 +4,7 @@ pub mod ui;
 
 use mlua::prelude::*;
 use nvim_core_types::dock::DockItemSpec;
-use nvim_sdk::plugin::Plugin;
+use nvim_sdk::plugin::{CommandSpec, Plugin};
 
 pub struct SettingsUiPlugin;
 
@@ -22,6 +22,14 @@ impl Plugin for SettingsUiPlugin {
             "[Config]",
             Self::NAME,
             "toggle",
+        )]
+    }
+
+    fn commands() -> Vec<CommandSpec> {
+        vec![CommandSpec::simple(
+            "NvimCoreSettings",
+            "Open nvim_core Settings UI",
+            |lua, _| ui::toggle(lua),
         )]
     }
 }

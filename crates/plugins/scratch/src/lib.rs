@@ -12,7 +12,7 @@ pub use core::{
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
-use nvim_sdk::plugin::{ActionSpec, Plugin};
+use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin};
 
 pub struct ScratchPlugin;
 
@@ -41,6 +41,21 @@ impl Plugin for ScratchPlugin {
         vec![
             ActionSpec::new(keys::NEW.key, ui::new_file),
             ActionSpec::new(keys::LIST.key, ui::toggle_list),
+        ]
+    }
+
+    fn commands() -> Vec<CommandSpec> {
+        vec![
+            CommandSpec::simple(
+                "NvimCoreScratchNew",
+                "Create a new persistent scratch file",
+                |lua, _| ui::new_file(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreScratchList",
+                "Toggle scratch file list and preview UI",
+                |lua, _| ui::toggle_list(lua),
+            ),
         ]
     }
 }

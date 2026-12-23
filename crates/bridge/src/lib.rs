@@ -77,6 +77,26 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
     }
     nvim_sdk::settings::register_actions(lua, actions)?;
 
+    let api = nvim_sdk::nvim::api(lua)?;
+    for entry in MODULES {
+        for cmd in (entry.commands)() {
+            let opts = lua.create_table_with_capacity(0, 3)?;
+            opts.set("desc", cmd.desc)?;
+            if cmd.range {
+                opts.set("range", true)?;
+            }
+            if cmd.optional_arg {
+                opts.set("nargs", "?")?;
+            }
+            let handler = cmd.handler;
+            api.create_user_command(
+                cmd.name,
+                lua.create_function(move |lua, cmd_opts: LuaTable| handler(lua, &cmd_opts))?,
+                &opts,
+            )?;
+        }
+    }
+
     let exports = lua.create_table()?;
     exports.set("version", nvim_core_types::version())?;
     exports.set(

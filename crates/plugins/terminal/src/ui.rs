@@ -524,6 +524,29 @@ pub fn toggle_bottom(lua: &Lua) -> LuaResult<()> {
     toggle_mode(lua, TermMode::Bottom)
 }
 
+pub fn new_instance(lua: &Lua, mode_arg: Option<&str>) -> LuaResult<()> {
+    setup_inner(lua)?;
+    let mode = mode_arg.map_or_else(|| default_mode(lua), TermMode::parse);
+    let _ = spawn_instance(lua, mode)?;
+    Ok(())
+}
+
+pub fn next_instance(lua: &Lua) -> LuaResult<()> {
+    cycle_instance(lua, 1)
+}
+
+pub fn prev_instance(lua: &Lua) -> LuaResult<()> {
+    cycle_instance(lua, -1)
+}
+
+pub fn list_instances(lua: &Lua) -> LuaResult<()> {
+    picker::open(lua)
+}
+
+pub fn close_active(lua: &Lua) -> LuaResult<()> {
+    close_active_confirm(lua)
+}
+
 pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
     tbl.set("toggle", lua.create_function(|lua, ()| toggle(lua))?)?;
@@ -538,28 +561,14 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set(
         "new",
         lua.create_function(|lua, mode_arg: Option<String>| {
-            setup_inner(lua)?;
-            let mode = mode_arg
-                .as_deref()
-                .map_or_else(|| default_mode(lua), TermMode::parse);
-            let _ = spawn_instance(lua, mode)?;
-            Ok(())
+            new_instance(lua, mode_arg.as_deref())
         })?,
     )?;
-    tbl.set(
-        "next",
-        lua.create_function(|lua, ()| cycle_instance(lua, 1))?,
-    )?;
-    tbl.set(
-        "prev",
-        lua.create_function(|lua, ()| cycle_instance(lua, -1))?,
-    )?;
-    tbl.set("list", lua.create_function(|lua, ()| picker::open(lua))?)?;
+    tbl.set("next", lua.create_function(|lua, ()| next_instance(lua))?)?;
+    tbl.set("prev", lua.create_function(|lua, ()| prev_instance(lua))?)?;
+    tbl.set("list", lua.create_function(|lua, ()| list_instances(lua))?)?;
     tbl.set("hide", lua.create_function(|lua, ()| hide_inner(lua))?)?;
-    tbl.set(
-        "close",
-        lua.create_function(|lua, ()| close_active_confirm(lua))?,
-    )?;
+    tbl.set("close", lua.create_function(|lua, ()| close_active(lua))?)?;
     tbl.set(
         "close_all",
         lua.create_function(|lua, ()| close_all_inner(lua))?,
