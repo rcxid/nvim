@@ -3,5 +3,6 @@
 
 pub mod dock;
 pub mod nvim;
+pub mod panel;
 pub mod plugin;
 pub mod settings;
