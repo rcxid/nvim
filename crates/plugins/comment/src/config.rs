@@ -27,7 +27,7 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Keymap {
                     modes: vec!["n".into(), "x".into(), "i".into()],
                 },
-                default: SettingValue::StringList(vec!["<C-/>".into(), "<C-_>".into()]),
+                default: SettingValue::StringList(vec!["<C-/>".into()]),
             },
             SettingItem {
                 key: keys::PAD_SPACE.key.into(),
