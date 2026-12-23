@@ -611,7 +611,12 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
         api.set_win_option(lua, win, "wrap", false)?;
         api.set_win_option(lua, win, "cursorline", true)?;
         api.set_win_option(lua, win, "winfixwidth", true)?;
-        api.set_win_option(lua, win, "winhighlight", "Normal:Normal,EndOfBuffer:Normal")?;
+        api.set_win_option(
+            lua,
+            win,
+            "winhighlight",
+            "Normal:Normal,EndOfBuffer:Normal,WinSeparator:NvimCoreTreeIndentGuide",
+        )?;
 
         let map_opts = lua.create_table_with_capacity(0, 3)?;
         map_opts.set("buffer", buf)?;

@@ -35,6 +35,11 @@ fn define_separator_hl(lua: &Lua) -> LuaResult<()> {
     tl_opts.set("link", false)?;
     let tl_hl = api.get_hl(0, &tl_opts)?;
 
+    let nm_opts = lua.create_table_with_capacity(0, 2)?;
+    nm_opts.set("name", "Normal")?;
+    nm_opts.set("link", false)?;
+    let nm_hl = api.get_hl(0, &nm_opts)?;
+
     let cm_opts = lua.create_table_with_capacity(0, 2)?;
     cm_opts.set("name", "Comment")?;
     cm_opts.set("link", false)?;
@@ -48,6 +53,13 @@ fn define_separator_hl(lua: &Lua) -> LuaResult<()> {
         spec.set("fg", fg)?;
     }
     let _ = api.set_hl(0, "NvimCoreTabLineSep", &spec);
+
+    let tree_sep = lua.create_table_with_capacity(0, 2)?;
+    if let Ok(bg) = nm_hl.get::<i64>("bg") {
+        tree_sep.set("bg", bg)?;
+    }
+    tree_sep.set("fg", "#3b4048")?;
+    let _ = api.set_hl(0, "NvimCoreTabLineTreeSep", &tree_sep);
     Ok(())
 }
 
@@ -74,7 +86,7 @@ fn tree_offset_prefix(lua: &Lua) -> LuaResult<PrefixResult> {
     let title = panel::slot_title(lua, PanelSlot::Left)?;
     let padded = escape_statusline(&pad_to_width(lua, &title, w)?);
     Ok(PrefixResult {
-        text: format!("%#Normal#{padded}%#WinSeparator#│"),
+        text: format!("%#Normal#{padded}%#NvimCoreTabLineTreeSep#│"),
         width: w + 1,
     })
 }
