@@ -127,6 +127,7 @@ pub struct NvimApi {
     notify: LuaFunction,
     ui_input: LuaFunction,
     ui_select: LuaFunction,
+    vim_v: LuaTable,
     ts_start: LuaFunction,
     ts_stop: LuaFunction,
     ts_lang_get_lang: LuaFunction,
@@ -223,6 +224,7 @@ impl NvimApi {
             notify: vim.get("notify")?,
             ui_input: ui.get("input")?,
             ui_select: ui.get("select")?,
+            vim_v: vim.get("v")?,
             ts_start: treesitter.get("start")?,
             ts_stop: treesitter.get("stop")?,
             ts_lang_get_lang: ts_lang.get("get_lang")?,
@@ -579,6 +581,10 @@ impl NvimApi {
 
     pub fn keytrans(&self, raw: &LuaString) -> LuaResult<String> {
         self.fn_keytrans.call(raw)
+    }
+
+    pub fn v_count(&self) -> LuaResult<i64> {
+        self.vim_v.get("count")
     }
 
     pub fn treesitter_start(&self, buf: i64, lang: &str) -> LuaResult<()> {

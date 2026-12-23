@@ -14,4 +14,5 @@ core.dock.setup()
 core.session.setup()
 core.tree.setup()
 core.treesitter.setup()
+core.accel_jk.setup()
 

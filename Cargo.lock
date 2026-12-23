@@ -262,6 +262,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvim_accel_jk"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
+]
+
+[[package]]
 name = "nvim_comment"
 version = "0.1.0"
 dependencies = [
@@ -275,6 +284,7 @@ name = "nvim_core"
 version = "0.1.0"
 dependencies = [
  "mlua",
+ "nvim_accel_jk",
  "nvim_comment",
  "nvim_core_types",
  "nvim_dock",
