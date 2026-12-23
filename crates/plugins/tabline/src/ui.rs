@@ -86,7 +86,7 @@ fn tree_offset_prefix(lua: &Lua) -> LuaResult<PrefixResult> {
     let title = panel::slot_title(lua, PanelSlot::Left)?;
     let padded = escape_statusline(&pad_to_width(lua, &title, w)?);
     Ok(PrefixResult {
-        text: format!("%#Normal#{padded}%#NvimCoreTabLineTreeSep#│"),
+        text: format!("%#NvimCoreTreeText#{padded}%#NvimCoreTabLineTreeSep#│"),
         width: w + 1,
     })
 }

@@ -117,9 +117,29 @@ fn root_name_inner(lua: &Lua) -> LuaResult<String> {
 }
 
 fn define_indent_hl(lua: &Lua) -> LuaResult<()> {
-    let spec = lua.create_table_with_capacity(0, 1)?;
-    spec.set("fg", "#3b4048")?;
-    let _ = nvim::api(lua)?.set_hl(0, "NvimCoreTreeIndentGuide", &spec);
+    let api = nvim::api(lua)?;
+    let nm_opts = lua.create_table_with_capacity(0, 2)?;
+    nm_opts.set("name", "Normal")?;
+    nm_opts.set("link", false)?;
+    let nm_hl = api.get_hl(0, &nm_opts)?;
+
+    let indent_spec = lua.create_table_with_capacity(0, 1)?;
+    indent_spec.set("fg", "#3b4048")?;
+    let _ = api.set_hl(0, "NvimCoreTreeIndentGuide", &indent_spec);
+
+    let text_spec = lua.create_table_with_capacity(0, 2)?;
+    if let Ok(bg) = nm_hl.get::<i64>("bg") {
+        text_spec.set("bg", bg)?;
+    }
+    text_spec.set("fg", "#adb4be")?;
+    let _ = api.set_hl(0, "NvimCoreTreeText", &text_spec);
+
+    let icon_spec = lua.create_table_with_capacity(0, 2)?;
+    if let Ok(bg) = nm_hl.get::<i64>("bg") {
+        icon_spec.set("bg", bg)?;
+    }
+    icon_spec.set("fg", "#7c8491")?;
+    let _ = api.set_hl(0, "NvimCoreTreeIcon", &icon_spec);
     Ok(())
 }
 
@@ -176,8 +196,9 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
         .and_then(|map| map.get(&root.replace('\\', "/")))
         .and_then(|status| git_hl_group(status.as_str()));
     lines.push(match root_hl {
-        Some(hl) => StyledLine::styled(root_prefix, "Normal").push_styled(root_label, hl),
-        None => StyledLine::styled(root_prefix, "Normal").push_plain(root_label),
+        Some(hl) => StyledLine::styled(root_prefix, "NvimCoreTreeIcon").push_styled(root_label, hl),
+        None => StyledLine::styled(root_prefix, "NvimCoreTreeIcon")
+            .push_styled(root_label, "NvimCoreTreeText"),
     });
     entries.push(TreeNodeEntry {
         path: root.clone(),
@@ -205,11 +226,11 @@ fn refresh_inner(lua: &Lua) -> LuaResult<()> {
 
             let styled_line = match hl {
                 Some(group) => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
-                    .push_styled(prefix, "Normal")
+                    .push_styled(prefix, "NvimCoreTreeIcon")
                     .push_styled(node.name, group),
                 None => StyledLine::styled(indent, "NvimCoreTreeIndentGuide")
-                    .push_styled(prefix, "Normal")
-                    .push_plain(node.name),
+                    .push_styled(prefix, "NvimCoreTreeIcon")
+                    .push_styled(node.name, "NvimCoreTreeText"),
             };
             lines.push(styled_line);
             entries.push(TreeNodeEntry {
@@ -615,7 +636,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
             lua,
             win,
             "winhighlight",
-            "Normal:Normal,EndOfBuffer:Normal,WinSeparator:NvimCoreTreeIndentGuide",
+            "Normal:NvimCoreTreeText,EndOfBuffer:NvimCoreTreeText,WinSeparator:NvimCoreTreeIndentGuide",
         )?;
 
         let map_opts = lua.create_table_with_capacity(0, 3)?;
