@@ -11,7 +11,10 @@ use nvim_sdk::{
     plugin::Plugin,
 };
 use nvim_ui::{
-    components::{Confirm, ConfirmOpts, Input, InputOpts, Toast},
+    components::{
+        Confirm, ConfirmOpts, Input, InputOpts, Toast,
+        popup::{hide_cursor, restore_cursor},
+    },
     renderer::{PaneView, apply_pane_view},
 };
 
@@ -47,6 +50,7 @@ struct TreeState {
     nodes: Vec<TreeNodeEntry>,
     clipboard: Option<Clipboard>,
     show_hidden_override: Option<bool>,
+    saved_guicursor: Option<Option<String>>,
     started_with_stdin: bool,
     setup_done: bool,
 }
@@ -63,10 +67,31 @@ impl Default for TreeState {
             nodes: Vec::new(),
             clipboard: None,
             show_hidden_override: None,
+            saved_guicursor: None,
             started_with_stdin: false,
             setup_done: false,
         }
     }
+}
+
+fn sync_tree_cursor(lua: &Lua) -> LuaResult<()> {
+    let tree_buf = nvim::state_ref::<TreeState>(lua)?.buf;
+    let cur_buf = nvim::api(lua)?.get_current_buf().ok();
+    let in_tree = tree_buf.is_some() && cur_buf == tree_buf;
+
+    if in_tree {
+        let already_hidden = nvim::state_ref::<TreeState>(lua)?.saved_guicursor.is_some();
+        if !already_hidden {
+            let prev = hide_cursor(lua)?;
+            nvim::state_mut::<TreeState>(lua)?.saved_guicursor = Some(prev);
+        }
+    } else {
+        let saved = nvim::state_mut::<TreeState>(lua)?.saved_guicursor.take();
+        if let Some(prev) = saved {
+            restore_cursor(lua, &prev);
+        }
+    }
+    Ok(())
 }
 
 fn effective_show_hidden(lua: &Lua, override_val: Option<bool>) -> bool {
@@ -754,6 +779,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
                     let api = nvim::api(lua)?;
                     let _ = api.del_augroup_by_id(augroup);
                     drop(api);
+                    sync_tree_cursor(lua)?;
                     panel::unregister(lua, crate::PLUGIN_ID)?;
                     nvim::api(lua)?.schedule(lua.create_function(|lua, ()| {
                         let _ = nvim::api(lua)?.cmd("redrawtabline");
@@ -787,6 +813,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
     )?;
 
     refresh_inner(lua)?;
+    sync_tree_cursor(lua)?;
     let _ = nvim::api(lua)?.cmd("redrawtabline");
     Ok(())
 }
@@ -867,6 +894,16 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     buf_enter_opts.set("group", augroup)?;
     buf_enter_opts.set("callback", resize_guard)?;
     api.create_autocmd("BufWinEnter", &buf_enter_opts)?;
+
+    let cursor_opts = lua.create_table_with_capacity(0, 2)?;
+    cursor_opts.set("group", augroup)?;
+    cursor_opts.set(
+        "callback",
+        lua.create_function(|lua, ()| sync_tree_cursor(lua))?,
+    )?;
+    for event in ["BufEnter", "WinEnter"] {
+        api.create_autocmd(event, &cursor_opts)?;
+    }
     Ok(())
 }
 
