@@ -1,20 +1,31 @@
 //! Neovim integration for built-in `vim.treesitter` lifecycle, toggle, and status commands.
 
-use std::path::Path;
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::mpsc::{self, TryRecvError},
+    thread,
+};
 
 use mlua::prelude::*;
 use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_ui::components::{Menu, MenuOpts, Toast};
 
 use crate::{
     TreesitterPlugin,
     config::keys,
-    installer,
+    installer::{self, InstallResult},
     registry::{PARSERS, find_parser},
 };
+
+const POLL_INTERVAL_MS: u64 = 150;
 
 #[derive(Default)]
 struct TreesitterState {
     setup_done: bool,
+    installing: HashSet<&'static str>,
 }
 
 fn data_dir(lua: &Lua) -> LuaResult<String> {
@@ -137,62 +148,133 @@ pub fn status(lua: &Lua) -> LuaResult<()> {
     api.notify_info(&lines.join("\n"))
 }
 
+fn finish_install(
+    lua: &Lua,
+    lang: &'static str,
+    outcome: Result<InstallResult, String>,
+) -> LuaResult<()> {
+    nvim::state_mut::<TreesitterState>(lua)?
+        .installing
+        .remove(lang);
+    match outcome {
+        Ok(res) => {
+            if let Ok(bufs) = nvim::api(lua).and_then(|api| api.list_bufs()) {
+                for buf in bufs {
+                    if resolve_buf_lang(lua, buf).ok().flatten().as_deref() == Some(lang) {
+                        let _ = start_for_buf(lua, buf);
+                    }
+                }
+            }
+            let _ = Toast::success(
+                lua,
+                &format!(
+                    "treesitter: installed '{}' ({} queries)",
+                    res.lang, res.query_count
+                ),
+            );
+        }
+        Err(err) => {
+            let _ = Toast::error(
+                lua,
+                &format!("treesitter: failed to install '{lang}': {err}"),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn schedule_poll(
+    lua: &Lua,
+    lang: &'static str,
+    rx: Rc<RefCell<mpsc::Receiver<Result<InstallResult, String>>>>,
+) -> LuaResult<()> {
+    let cb = lua.create_function(move |lua, ()| {
+        let state = rx.borrow().try_recv();
+        match state {
+            Ok(outcome) => finish_install(lua, lang, outcome),
+            Err(TryRecvError::Empty) => schedule_poll(lua, lang, Rc::clone(&rx)),
+            Err(TryRecvError::Disconnected) => finish_install(
+                lua,
+                lang,
+                Err("installer worker terminated unexpectedly".into()),
+            ),
+        }
+    })?;
+    nvim::api(lua)?.defer_fn(cb, POLL_INTERVAL_MS)
+}
+
 pub fn install_lang(lua: &Lua, lang: &str) -> LuaResult<()> {
     let Some(spec) = find_parser(lang) else {
         let supported: Vec<&str> = PARSERS.iter().map(|p| p.lang).collect();
-        return nvim::api(lua)?.notify_warn(&format!(
-            "treesitter: unknown parser '{lang}'. Curated: {}",
-            supported.join(", ")
-        ));
+        return Toast::warn(
+            lua,
+            &format!(
+                "treesitter: unknown parser '{lang}'. Curated: {}",
+                supported.join(", ")
+            ),
+        );
     };
 
-    let dir = data_dir(lua)?;
-    let api = nvim::api(lua)?;
-    api.rtp_prepend(&dir)?;
-    let _ = api.notify_info(&format!("treesitter: installing '{lang}'..."));
-    drop(api);
-
-    let res = installer::install_parser(spec, Path::new(&dir)).map_err(nvim::to_lua_err)?;
-
-    let bufs = nvim::api(lua)?.list_bufs()?;
-    for buf in bufs {
-        if resolve_buf_lang(lua, buf)?.as_deref() == Some(lang) {
-            let _ = start_for_buf(lua, buf);
+    {
+        let mut st = nvim::state_mut::<TreesitterState>(lua)?;
+        if !st.installing.insert(spec.lang) {
+            drop(st);
+            return Toast::info(
+                lua,
+                &format!("treesitter: '{}' is already installing...", spec.lang),
+            );
         }
     }
 
-    nvim::api(lua)?.notify_info(&format!(
-        "treesitter: installed '{}' ({} queries) -> {}",
-        res.lang,
-        res.query_count,
-        res.parser_path.display()
-    ))
+    let dir = data_dir(lua)?;
+    nvim::api(lua)?.rtp_prepend(&dir)?;
+    let _ = Toast::info(
+        lua,
+        &format!("treesitter: installing '{}' in background...", spec.lang),
+    );
+
+    let (tx, rx) = mpsc::channel();
+    let dir_path = PathBuf::from(dir);
+    thread::spawn(move || {
+        let res = installer::install_parser(spec, &dir_path).map_err(|err| format!("{err:#}"));
+        let _ = tx.send(res);
+    });
+
+    schedule_poll(lua, spec.lang, Rc::new(RefCell::new(rx)))
 }
 
 pub fn install_interactive(lua: &Lua) -> LuaResult<()> {
+    let installing = nvim::state_ref::<TreesitterState>(lua)?.installing.clone();
     let api = nvim::api(lua)?;
     let items: Vec<String> = PARSERS
         .iter()
         .map(|spec| {
-            let state = if api.treesitter_lang_installed(spec.lang) {
+            let state = if installing.contains(spec.lang) {
+                "installing"
+            } else if api.treesitter_lang_installed(spec.lang) {
                 "installed"
             } else {
                 "missing"
             };
-            format!("{} ({state})", spec.lang)
+            format!("{:<12} [{state}]", spec.lang)
         })
         .collect();
-    let opts = lua.create_table_with_capacity(0, 1)?;
-    opts.set("prompt", "Install Tree-sitter parser:")?;
-    let on_choice = lua.create_function(|lua, choice: Option<String>| {
-        if let Some(selected) = choice {
-            if let Some(lang) = selected.split_whitespace().next() {
-                install_lang(lua, lang)?;
-            }
+    drop(api);
+
+    let on_choice = lua.create_function(|lua, choice: String| {
+        if let Some(lang) = choice.split_whitespace().next() {
+            install_lang(lua, lang)?;
         }
         Ok(())
     })?;
-    api.ui_select(items, &opts, on_choice)
+    let _ = Menu::select(
+        lua,
+        items,
+        None,
+        MenuOpts::default().with_title("Install Tree-sitter Parser"),
+        on_choice,
+    )?;
+    Ok(())
 }
 
 fn setup_inner(lua: &Lua) -> LuaResult<()> {

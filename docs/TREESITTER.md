@@ -120,6 +120,6 @@ stdpath("data")/nvim_core/
 
 ## 7. 里程碑
 
-- **M1（核心启用 + 状态）**：扩展 `NvimApi`，新增 `crates/plugins/treesitter`，注册 `schema()` / `commands()`，`setup()` 时 prepend `runtimepath` 并监听 `FileType` 自动调用 `vim.treesitter.start()`，实现 `:NvimCoreTreesitterStatus` 与 `:NvimCoreTreesitterToggle`。
-- **M2（本地安装器）**：实现 `registry.rs` 与 `installer.rs`（`git clone --depth 1` + `cc` 编译 `.so` + 拷贝 `queries/*.scm`），实现 `:NvimCoreTreesitterInstall [lang]` 并验证 `rust` / `toml` / `json`。
-- **M3（体验打磨）**：后台异步安装（不阻塞编辑器，完成时 `Toast` 通知并自动刷新已打开的对应 buffer）；按需微调 Rust 等语言的 `@function` / `@type` / `@property` / `@attribute` 高亮配色。
+- **M1（核心启用 + 状态）✅**：扩展 `NvimApi`，新增 `crates/plugins/treesitter`，注册 `schema()` / `commands()`，`setup()` 时 prepend `runtimepath` 并监听 `FileType` 自动调用 `vim.treesitter.start()`，实现 `:NvimCoreTreesitterStatus` 与 `:NvimCoreTreesitterToggle`。
+- **M2（本地安装器）✅**：实现 `registry.rs` 与 `installer.rs`（`git clone --depth 1` + `cc` 编译 `.so` + 拷贝 `queries/*.scm`），实现 `:NvimCoreTreesitterInstall [lang]` 并验证 `rust`。
+- **M3（体验打磨）✅**：后台线程异步安装（`std::thread` + `mpsc::channel` + 主线程 `defer_fn` 轮询，不阻塞编辑器，防重复并发，完成时 `Toast` 通知并自动刷新匹配 buffer）；无参数 `:NvimCoreTreesitterInstall` 弹出 `Menu::select` 浮窗直接从支持列表中选择（无需手动输入）；配套 Zed One Dark 配色主题 [colors/nvim_core.lua](../colors/nvim_core.lua)。

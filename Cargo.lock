@@ -410,6 +410,7 @@ dependencies = [
  "mlua",
  "nvim_core_types",
  "nvim_sdk",
+ "nvim_ui",
 ]
 
 [[package]]
