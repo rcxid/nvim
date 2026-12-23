@@ -118,24 +118,65 @@ struct ToastState {
     active: Vec<ActiveToast>,
 }
 
+struct WrappedTail {
+    text: String,
+    len: usize,
+}
+
+fn push_long_token(out: &mut Vec<String>, token: &str, limit: usize) -> WrappedTail {
+    let mut current = String::new();
+    let mut count = 0usize;
+    for ch in token.chars() {
+        if count >= limit {
+            out.push(current);
+            current = String::new();
+            count = 0;
+        }
+        current.push(ch);
+        count += 1;
+    }
+    WrappedTail {
+        text: current,
+        len: count,
+    }
+}
+
 fn wrap_message(message: &str, max_content_w: usize) -> Vec<String> {
     let limit = max_content_w.max(12);
     let mut out = Vec::new();
     for raw_line in message.lines() {
-        if raw_line.is_empty() {
+        if raw_line.trim().is_empty() {
             out.push(String::new());
             continue;
         }
         let mut current = String::new();
         let mut count = 0usize;
-        for ch in raw_line.chars() {
-            if count >= limit {
+        for word in raw_line.split_whitespace() {
+            let word_len = word.chars().count();
+            if count == 0 {
+                if word_len <= limit {
+                    current.push_str(word);
+                    count = word_len;
+                } else {
+                    let tail = push_long_token(&mut out, word, limit);
+                    current = tail.text;
+                    count = tail.len;
+                }
+            } else if count + 1 + word_len <= limit {
+                current.push(' ');
+                current.push_str(word);
+                count += 1 + word_len;
+            } else {
                 out.push(current);
-                current = String::new();
-                count = 0;
+                if word_len <= limit {
+                    current = word.to_string();
+                    count = word_len;
+                } else {
+                    let tail = push_long_token(&mut out, word, limit);
+                    current = tail.text;
+                    count = tail.len;
+                }
             }
-            current.push(ch);
-            count += 1;
         }
         if !current.is_empty() {
             out.push(current);
@@ -334,5 +375,11 @@ mod tests {
     fn wrap_message_splits_long_lines() {
         let wrapped = wrap_message("1234567890123456", 12);
         assert_eq!(wrapped, vec!["123456789012", "3456"]);
+    }
+
+    #[test]
+    fn wrap_message_preserves_word_boundaries() {
+        let wrapped = wrap_message("treesitter: installed rust", 18);
+        assert_eq!(wrapped, vec!["treesitter:", "installed rust"]);
     }
 }
