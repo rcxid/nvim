@@ -4,10 +4,12 @@ vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
 require("config.options")
-require("config.keymaps")
 require("config.lsp").setup()
-require("nvim_core").tabline.setup()
-require("nvim_core").dock.setup()
-require("nvim_core").session.setup()
-require("nvim_core").tree.setup()
+
+local core = require("nvim_core")
+core.settings.reload()
+core.tabline.setup()
+core.dock.setup()
+core.session.setup()
+core.tree.setup()
 
