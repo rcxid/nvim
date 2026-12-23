@@ -12,4 +12,5 @@ core.tabline.setup()
 core.dock.setup()
 core.session.setup()
 core.tree.setup()
+core.treesitter.setup()
 

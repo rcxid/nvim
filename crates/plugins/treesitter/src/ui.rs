@@ -1,0 +1,194 @@
+//! Neovim integration for built-in `vim.treesitter` lifecycle, toggle, and status commands.
+
+use std::path::Path;
+
+use mlua::prelude::*;
+use nvim_sdk::{nvim, plugin::Plugin};
+
+use crate::{TreesitterPlugin, config::keys, registry::PARSERS};
+
+#[derive(Default)]
+struct TreesitterState {
+    setup_done: bool,
+}
+
+fn data_dir(lua: &Lua) -> LuaResult<String> {
+    let base = nvim::api(lua)?.stdpath("data")?;
+    Ok(Path::new(&base)
+        .join("nvim_core")
+        .to_string_lossy()
+        .to_string())
+}
+
+fn should_enable_lang(enabled: bool, languages: &[String], lang: &str) -> bool {
+    if !enabled {
+        return false;
+    }
+    languages.is_empty() || languages.iter().any(|l| l == lang)
+}
+
+fn resolve_buf_lang(lua: &Lua, buf: i64) -> LuaResult<Option<String>> {
+    let api = nvim::api(lua)?;
+    let ft = api.get_buf_option_str(lua, buf, "filetype")?;
+    if ft.is_empty() {
+        return Ok(None);
+    }
+    Ok(api.treesitter_get_lang(&ft)?.or(Some(ft)))
+}
+
+fn apply_folding(lua: &Lua, buf: i64, enabled: bool) -> LuaResult<()> {
+    if !enabled {
+        return Ok(());
+    }
+    let api = nvim::api(lua)?;
+    for win in api.list_wins()? {
+        if api.win_get_buf(win).ok() == Some(buf) {
+            let _ = api.set_win_option(lua, win, "foldmethod", "expr");
+            let _ = api.set_win_option(lua, win, "foldexpr", "v:lua.vim.treesitter.foldexpr()");
+        }
+    }
+    Ok(())
+}
+
+fn start_for_buf(lua: &Lua, buf: i64) -> LuaResult<bool> {
+    let settings = TreesitterPlugin::settings(lua);
+    let enabled = settings.get(keys::ENABLED);
+    let languages = settings.get(keys::LANGUAGES);
+    let fold = settings.get(keys::FOLD);
+
+    let Some(lang) = resolve_buf_lang(lua, buf)? else {
+        return Ok(false);
+    };
+    if !should_enable_lang(enabled, &languages, &lang) {
+        return Ok(false);
+    }
+    let api = nvim::api(lua)?;
+    if !api.treesitter_lang_installed(&lang) {
+        return Ok(false);
+    }
+    if api.treesitter_start(buf, &lang).is_ok() {
+        apply_folding(lua, buf, fold)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn toggle_current(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    if api.treesitter_is_active(buf) {
+        api.treesitter_stop(buf)?;
+        return api.notify_info("treesitter: stopped for current buffer");
+    }
+
+    drop(api);
+    let Some(lang) = resolve_buf_lang(lua, buf)? else {
+        return nvim::api(lua)?.notify_warn("treesitter: current buffer has no filetype");
+    };
+    let api = nvim::api(lua)?;
+    if !api.treesitter_lang_installed(&lang) {
+        return api.notify_warn(&format!(
+            "treesitter: parser '{lang}' is not installed (run :NvimCoreTreesitterStatus)"
+        ));
+    }
+    api.treesitter_start(buf, &lang)?;
+    api.notify_info(&format!("treesitter: started '{lang}' for current buffer"))
+}
+
+pub fn status(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let active = api.treesitter_is_active(buf);
+    let ft = api.get_buf_option_str(lua, buf, "filetype")?;
+    let lang = if ft.is_empty() {
+        None
+    } else {
+        api.treesitter_get_lang(&ft)?.or(Some(ft.clone()))
+    };
+    let dir = data_dir(lua)?;
+
+    let mut lines = Vec::with_capacity(PARSERS.len() + 5);
+    match lang {
+        Some(l) => {
+            let inst = if api.treesitter_lang_installed(&l) {
+                "installed"
+            } else {
+                "missing"
+            };
+            lines.push(format!("Buffer: lang={l} ({inst}), active={active}"));
+        }
+        None => lines.push(format!("Buffer: (no filetype), active={active}")),
+    }
+    lines.push(format!("Data dir: {dir}"));
+    lines.push("Curated parsers:".to_string());
+    for spec in PARSERS {
+        let state = if api.treesitter_lang_installed(spec.lang) {
+            "OK"
+        } else {
+            "MISSING"
+        };
+        lines.push(format!("  [{state:>7}] {}", spec.lang));
+    }
+    api.notify_info(&lines.join("\n"))
+}
+
+fn setup_inner(lua: &Lua) -> LuaResult<()> {
+    {
+        let mut st = nvim::state_mut::<TreesitterState>(lua)?;
+        if st.setup_done {
+            return Ok(());
+        }
+        st.setup_done = true;
+    }
+
+    let dir = data_dir(lua)?;
+    let api = nvim::api(lua)?;
+    api.rtp_prepend(&dir)?;
+
+    let augroup = api.create_augroup(lua, "NvimCoreTreesitter", true)?;
+    let ft_opts = lua.create_table_with_capacity(0, 2)?;
+    ft_opts.set("group", augroup)?;
+    ft_opts.set(
+        "callback",
+        lua.create_function(|lua, ev: LuaTable| {
+            let buf: Option<i64> = ev.get("buf")?;
+            if let Some(bufnr) = buf {
+                let _ = start_for_buf(lua, bufnr);
+            }
+            Ok(())
+        })?,
+    )?;
+    api.create_autocmd("FileType", &ft_opts)?;
+
+    let bufs = api.list_bufs()?;
+    drop(api);
+    for buf in bufs {
+        let _ = start_for_buf(lua, buf);
+    }
+    Ok(())
+}
+
+pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
+    let tbl = lua.create_table()?;
+    tbl.set("setup", lua.create_function(|lua, ()| setup_inner(lua))?)?;
+    tbl.set(
+        "toggle",
+        lua.create_function(|lua, ()| toggle_current(lua))?,
+    )?;
+    tbl.set("status", lua.create_function(|lua, ()| status(lua))?)?;
+    Ok(tbl)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_enable_lang_respects_enabled_and_allowlist() {
+        assert!(!should_enable_lang(false, &[], "rust"));
+        assert!(should_enable_lang(true, &[], "rust"));
+        let allow = vec!["rust".to_string(), "lua".to_string()];
+        assert!(should_enable_lang(true, &allow, "rust"));
+        assert!(!should_enable_lang(true, &allow, "python"));
+    }
+}

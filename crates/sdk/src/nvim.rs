@@ -127,6 +127,12 @@ pub struct NvimApi {
     notify: LuaFunction,
     ui_input: LuaFunction,
     ui_select: LuaFunction,
+    ts_start: LuaFunction,
+    ts_stop: LuaFunction,
+    ts_lang_get_lang: LuaFunction,
+    ts_lang_inspect: LuaFunction,
+    ts_highlighter_active: LuaTable,
+    opt_rtp: LuaTable,
 }
 
 impl NvimApi {
@@ -139,6 +145,10 @@ impl NvimApi {
         let ui: LuaTable = vim.get("ui")?;
         let diagnostic: LuaTable = vim.get("diagnostic")?;
         let severity: LuaTable = diagnostic.get("severity")?;
+        let treesitter: LuaTable = vim.get("treesitter")?;
+        let ts_lang: LuaTable = treesitter.get("language")?;
+        let ts_highlighter: LuaTable = treesitter.get("highlighter")?;
+        let opt: LuaTable = vim.get("opt")?;
         let package: LuaTable = lua.globals().get("package")?;
         Ok(Self {
             create_buf: api.get("nvim_create_buf")?,
@@ -213,6 +223,12 @@ impl NvimApi {
             notify: vim.get("notify")?,
             ui_input: ui.get("input")?,
             ui_select: ui.get("select")?,
+            ts_start: treesitter.get("start")?,
+            ts_stop: treesitter.get("stop")?,
+            ts_lang_get_lang: ts_lang.get("get_lang")?,
+            ts_lang_inspect: ts_lang.get("inspect")?,
+            ts_highlighter_active: ts_highlighter.get("active")?,
+            opt_rtp: opt.get("runtimepath")?,
         })
     }
 
@@ -563,6 +579,38 @@ impl NvimApi {
 
     pub fn keytrans(&self, raw: &LuaString) -> LuaResult<String> {
         self.fn_keytrans.call(raw)
+    }
+
+    pub fn treesitter_start(&self, buf: i64, lang: &str) -> LuaResult<()> {
+        self.ts_start.call((buf, lang))
+    }
+
+    pub fn treesitter_stop(&self, buf: i64) -> LuaResult<()> {
+        self.ts_stop.call(buf)
+    }
+
+    pub fn treesitter_get_lang(&self, ft: &str) -> LuaResult<Option<String>> {
+        self.ts_lang_get_lang.call(ft)
+    }
+
+    /// Return `true` only when the parser is genuinely installed and inspectable
+    /// (unlike `vim.treesitter.language.add`, which lazily returns `true` in Neovim 0.13).
+    pub fn treesitter_lang_installed(&self, lang: &str) -> bool {
+        self.ts_lang_inspect.call::<LuaValue>(lang).is_ok()
+    }
+
+    pub fn treesitter_is_active(&self, buf: i64) -> bool {
+        self.ts_highlighter_active
+            .get::<LuaValue>(buf)
+            .is_ok_and(|v| !matches!(v, LuaValue::Nil))
+    }
+
+    pub fn rtp_prepend(&self, path: &str) -> LuaResult<()> {
+        let current: Vec<String> = self.opt_rtp.call_method("get", ())?;
+        if current.iter().any(|p| p == path) {
+            return Ok(());
+        }
+        self.opt_rtp.call_method("prepend", path)
     }
 
     pub fn get_keymap(&self, mode: &str) -> LuaResult<Vec<LuaTable>> {
