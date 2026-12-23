@@ -13,3 +13,4 @@ opt.signcolumn = "yes"
 opt.termguicolors = true
 opt.updatetime = 250
 opt.clipboard = "unnamedplus"
+opt.fillchars:append({ eob = " " })
