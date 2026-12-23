@@ -1,15 +1,4 @@
 local core = require("nvim_core")
-local settings = core.settings
-
-settings.register_action("terminal.toggle", function()
-  core.terminal.toggle()
-end)
-settings.register_action("terminal.toggle_float", function()
-  core.terminal.toggle_float()
-end)
-settings.register_action("terminal.toggle_bottom", function()
-  core.terminal.toggle_bottom()
-end)
 
 vim.api.nvim_create_user_command("NvimCoreTerminal", function()
   core.terminal.toggle()

@@ -522,22 +522,29 @@ pub(crate) fn setup_inner(lua: &Lua) -> LuaResult<()> {
     Ok(())
 }
 
+pub fn toggle(lua: &Lua) -> LuaResult<()> {
+    let mode = default_mode(lua);
+    toggle_mode(lua, mode)
+}
+
+pub fn toggle_float(lua: &Lua) -> LuaResult<()> {
+    toggle_mode(lua, TermMode::Float)
+}
+
+pub fn toggle_bottom(lua: &Lua) -> LuaResult<()> {
+    toggle_mode(lua, TermMode::Bottom)
+}
+
 pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
-    tbl.set(
-        "toggle",
-        lua.create_function(|lua, ()| {
-            let mode = default_mode(lua);
-            toggle_mode(lua, mode)
-        })?,
-    )?;
+    tbl.set("toggle", lua.create_function(|lua, ()| toggle(lua))?)?;
     tbl.set(
         "toggle_float",
-        lua.create_function(|lua, ()| toggle_mode(lua, TermMode::Float))?,
+        lua.create_function(|lua, ()| toggle_float(lua))?,
     )?;
     tbl.set(
         "toggle_bottom",
-        lua.create_function(|lua, ()| toggle_mode(lua, TermMode::Bottom))?,
+        lua.create_function(|lua, ()| toggle_bottom(lua))?,
     )?;
     tbl.set(
         "new",

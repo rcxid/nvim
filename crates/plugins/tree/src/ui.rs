@@ -830,6 +830,14 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     Ok(())
 }
 
+pub fn toggle(lua: &Lua) -> LuaResult<()> {
+    if is_open_inner(lua)? {
+        close_inner(lua)
+    } else {
+        open_inner(lua, None)
+    }
+}
+
 pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
 
@@ -903,16 +911,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         lua.create_function(|lua, root: Option<String>| open_inner(lua, root))?,
     )?;
     tbl.set("close", lua.create_function(|lua, ()| close_inner(lua))?)?;
-    tbl.set(
-        "toggle",
-        lua.create_function(|lua, ()| {
-            if is_open_inner(lua)? {
-                close_inner(lua)
-            } else {
-                open_inner(lua, None)
-            }
-        })?,
-    )?;
+    tbl.set("toggle", lua.create_function(|lua, ()| toggle(lua))?)?;
     tbl.set(
         "refresh",
         lua.create_function(|lua, ()| refresh_inner(lua))?,

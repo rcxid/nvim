@@ -10,7 +10,7 @@ pub use core::{TermInstance, TermManager, TermMode, resolve_shell, shell_label};
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
-use nvim_sdk::plugin::Plugin;
+use nvim_sdk::plugin::{ActionSpec, Plugin};
 
 pub struct TerminalPlugin;
 
@@ -33,5 +33,13 @@ impl Plugin for TerminalPlugin {
             config::PLUGIN_ID,
             "toggle",
         )]
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![
+            ActionSpec::new(keys::TOGGLE.key, ui::toggle),
+            ActionSpec::new(keys::TOGGLE_FLOAT.key, ui::toggle_float),
+            ActionSpec::new(keys::TOGGLE_BOTTOM.key, ui::toggle_bottom),
+        ]
     }
 }

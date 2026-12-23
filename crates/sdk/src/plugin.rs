@@ -3,6 +3,19 @@
 use mlua::prelude::*;
 use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
 
+/// Declarative Rust action handler published by a plugin via `Plugin::actions()`.
+#[derive(Clone, Copy)]
+pub struct ActionSpec {
+    pub key: &'static str,
+    pub handler: fn(&Lua) -> LuaResult<()>,
+}
+
+impl ActionSpec {
+    pub const fn new(key: &'static str, handler: fn(&Lua) -> LuaResult<()>) -> Self {
+        Self { key, handler }
+    }
+}
+
 /// Unified contract implemented by every `nvim_core` module/plugin.
 pub trait Plugin {
     const NAME: &'static str;
@@ -17,6 +30,10 @@ pub trait Plugin {
         Vec::new()
     }
 
+    fn actions() -> Vec<ActionSpec> {
+        Vec::new()
+    }
+
     fn settings(lua: &Lua) -> crate::settings::PluginSettings<'_> {
         crate::settings::PluginSettings::new(lua, Self::NAME)
     }
@@ -28,6 +45,7 @@ pub struct ModuleEntry {
     pub build: fn(&Lua) -> LuaResult<LuaTable>,
     pub schema: fn() -> Option<PluginSpec>,
     pub dock_items: fn() -> Vec<DockItemSpec>,
+    pub actions: fn() -> Vec<ActionSpec>,
 }
 
 impl ModuleEntry {
@@ -37,6 +55,7 @@ impl ModuleEntry {
             build: P::build,
             schema: P::schema,
             dock_items: P::dock_items,
+            actions: P::actions,
         }
     }
 }

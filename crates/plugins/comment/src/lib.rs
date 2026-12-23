@@ -8,7 +8,10 @@ pub use core::{toggle_lines, toggle_lines_with_options};
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
-use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_sdk::{
+    nvim,
+    plugin::{ActionSpec, Plugin},
+};
 
 fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {
     let api = nvim::api(lua)?;
@@ -31,6 +34,30 @@ fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {
 }
 
 pub struct CommentPlugin;
+
+fn toggle_line_action(lua: &Lua) -> LuaResult<()> {
+    let vim: LuaTable = lua.globals().get("vim")?;
+    let fn_tbl: LuaTable = vim.get("fn")?;
+    let mode_fn: LuaFunction = fn_tbl.get("mode")?;
+    let mode: String = mode_fn.call(())?;
+    if matches!(mode.as_str(), "v" | "V" | "\x16") {
+        let api_tbl: LuaTable = vim.get("api")?;
+        let replace: LuaFunction = api_tbl.get("nvim_replace_termcodes")?;
+        let feedkeys: LuaFunction = api_tbl.get("nvim_feedkeys")?;
+        let esc: LuaString = replace.call(("<Esc>", true, false, true))?;
+        feedkeys.call::<()>((esc, "nx", false))?;
+        let api = nvim::api(lua)?;
+        let mut start_line = api.buf_get_mark(0, "<")?.row;
+        let mut end_line = api.buf_get_mark(0, ">")?.row;
+        if start_line > end_line {
+            std::mem::swap(&mut start_line, &mut end_line);
+        }
+        toggle_range_inner(lua, start_line, end_line)
+    } else {
+        let line = nvim::api(lua)?.win_get_cursor(0)?.row;
+        toggle_range_inner(lua, line, line)
+    }
+}
 
 impl Plugin for CommentPlugin {
     const NAME: &'static str = config::PLUGIN_ID;
@@ -81,5 +108,9 @@ impl Plugin for CommentPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![ActionSpec::new(keys::TOGGLE_LINE.key, toggle_line_action)]
     }
 }

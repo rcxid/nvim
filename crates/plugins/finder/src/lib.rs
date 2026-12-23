@@ -12,7 +12,7 @@ pub use core::{
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
-use nvim_sdk::plugin::Plugin;
+use nvim_sdk::plugin::{ActionSpec, Plugin};
 
 pub struct FinderPlugin;
 
@@ -35,5 +35,12 @@ impl Plugin for FinderPlugin {
             config::PLUGIN_ID,
             "find_files",
         )]
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![
+            ActionSpec::new(keys::FILES.key, ui::find_files),
+            ActionSpec::new(keys::GREP.key, ui::live_grep),
+        ]
     }
 }

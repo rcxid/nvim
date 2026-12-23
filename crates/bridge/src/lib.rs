@@ -66,6 +66,17 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
         dock_info_ids,
     )?;
 
+    let mut actions = Vec::new();
+    for entry in MODULES {
+        for spec in (entry.actions)() {
+            actions.push(nvim_sdk::settings::RegisteredAction {
+                id: format!("{}.{}", entry.name, spec.key),
+                handler: spec.handler,
+            });
+        }
+    }
+    nvim_sdk::settings::register_actions(lua, actions)?;
+
     let exports = lua.create_table()?;
     exports.set("version", nvim_core_types::version())?;
     exports.set(

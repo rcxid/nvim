@@ -439,6 +439,14 @@ fn open_mode(lua: &Lua, mode: FinderMode, title: &str, root_arg: Option<String>)
     set_query_inner(lua, "")
 }
 
+pub fn find_files(lua: &Lua) -> LuaResult<()> {
+    open_mode(lua, FinderMode::Files, "Find Files", None)
+}
+
+pub fn live_grep(lua: &Lua) -> LuaResult<()> {
+    open_mode(lua, FinderMode::Grep, "Live Grep", None)
+}
+
 pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
 

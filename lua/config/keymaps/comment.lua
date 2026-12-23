@@ -1,5 +1,4 @@
 local core = require("nvim_core")
-local settings = core.settings
 local map = vim.keymap.set
 
 local function comment_current_line()
@@ -12,17 +11,6 @@ local function comment_visual_selection()
   vim.api.nvim_feedkeys(esc, "nx", false)
   core.comment.toggle_visual_selection()
 end
-
-local function comment_toggle_action()
-  local mode = vim.fn.mode()
-  if mode == "v" or mode == "V" or mode == "\22" then
-    comment_visual_selection()
-  else
-    comment_current_line()
-  end
-end
-
-settings.register_action("comment.toggle_line", comment_toggle_action)
 
 map("n", "gcc", comment_current_line, { desc = "Toggle comment (current line, Rust)" })
 map("x", "gc", comment_visual_selection, { desc = "Toggle comment (visual selection, Rust)" })

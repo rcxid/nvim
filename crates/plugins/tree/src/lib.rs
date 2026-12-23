@@ -9,7 +9,7 @@ pub use core::{TreeNode, build_tree};
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
-use nvim_sdk::plugin::Plugin;
+use nvim_sdk::plugin::{ActionSpec, Plugin};
 
 pub struct TreePlugin;
 
@@ -32,5 +32,9 @@ impl Plugin for TreePlugin {
             config::PLUGIN_ID,
             "toggle",
         )]
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![ActionSpec::new(keys::TOGGLE.key, ui::toggle)]
     }
 }

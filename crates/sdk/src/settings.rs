@@ -25,13 +25,29 @@ struct BoundKeymap {
     lhs: String,
 }
 
+/// A Rust action handler bound to a fully-qualified `"{plugin_id}.{key}"` action id.
+pub struct RegisteredAction {
+    pub id: String,
+    pub handler: fn(&Lua) -> LuaResult<()>,
+}
+
 #[derive(Default)]
 struct SettingsState {
     schemas: Vec<PluginSpec>,
     overrides: HashMap<String, HashMap<String, SettingValue>>,
     options: HashMap<String, Vec<String>>,
+    rust_actions: HashMap<String, fn(&Lua) -> LuaResult<()>>,
     actions: HashMap<String, LuaFunction>,
     bound_keymaps: Vec<BoundKeymap>,
+}
+
+/// Register native Rust action handlers collected from `MODULES` during initialization.
+pub fn register_actions(lua: &Lua, actions: Vec<RegisteredAction>) -> LuaResult<()> {
+    let mut st = nvim::state_mut::<SettingsState>(lua)?;
+    for entry in actions {
+        st.rust_actions.insert(entry.id, entry.handler);
+    }
+    Ok(())
 }
 
 /// Register plugin setting schemas once from the host (`bridge`).
@@ -398,10 +414,17 @@ fn apply_keymaps_inner(lua: &Lua) -> LuaResult<()> {
         for item in spec.settings {
             if let SettingKind::Keymap { modes } = item.kind {
                 let action_id = format!("{}.{}", spec.id, item.key);
-                let handler = nvim::state_ref::<SettingsState>(lua)?
-                    .actions
-                    .get(&action_id)
-                    .cloned();
+                let handler = {
+                    let st = nvim::state_ref::<SettingsState>(lua)?;
+                    if let Some(lua_fn) = st.actions.get(&action_id) {
+                        Some(lua_fn.clone())
+                    } else if let Some(rust_fn) = st.rust_actions.get(&action_id).copied() {
+                        drop(st);
+                        Some(lua.create_function(move |lua, ()| rust_fn(lua))?)
+                    } else {
+                        None
+                    }
+                };
                 let Some(handler) = handler else {
                     continue;
                 };

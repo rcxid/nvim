@@ -799,6 +799,18 @@ fn open_list_inner(lua: &Lua) -> LuaResult<()> {
     render_list(lua, false)
 }
 
+pub fn new_file(lua: &Lua) -> LuaResult<()> {
+    new_file_inner(lua)
+}
+
+pub fn toggle_list(lua: &Lua) -> LuaResult<()> {
+    if mounted_view(lua).is_some() {
+        close_inner(lua)
+    } else {
+        open_list_inner(lua)
+    }
+}
+
 pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
 
@@ -872,10 +884,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
             },
         )?,
     )?;
-    tbl.set(
-        "new_file",
-        lua.create_function(|lua, ()| new_file_inner(lua))?,
-    )?;
+    tbl.set("new_file", lua.create_function(|lua, ()| new_file(lua))?)?;
     tbl.set(
         "open_selected",
         lua.create_function(|lua, ()| open_selected_inner(lua))?,
@@ -891,13 +900,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
     tbl.set(
         "toggle_list",
-        lua.create_function(|lua, ()| {
-            if mounted_view(lua).is_some() {
-                close_inner(lua)
-            } else {
-                open_list_inner(lua)
-            }
-        })?,
+        lua.create_function(|lua, ()| toggle_list(lua))?,
     )?;
 
     Ok(tbl)
