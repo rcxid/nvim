@@ -14,6 +14,7 @@ use crate::{
 #[derive(Default)]
 struct TablineState {
     hovered_buf: Option<i64>,
+    last_editor_buf: Option<i64>,
     ranges: Vec<TabRange>,
     setup_done: bool,
 }
@@ -211,9 +212,42 @@ fn read_config(lua: &Lua) -> LuaResult<TablineConfig> {
     })
 }
 
+fn active_editor_buf(lua: &Lua) -> LuaResult<i64> {
+    let api = nvim::api(lua)?;
+    let cur_win = api.get_current_win()?;
+    let cur_buf = api.get_current_buf()?;
+    if is_editor_win(lua, cur_win) {
+        nvim::state_mut::<TablineState>(lua)?.last_editor_buf = Some(cur_buf);
+        return Ok(cur_buf);
+    }
+
+    let wins = api.tabpage_list_wins(0).unwrap_or_default();
+    let cached = nvim::state_ref::<TablineState>(lua)?.last_editor_buf;
+    if let Some(last_buf) = cached {
+        if api.buf_is_valid(last_buf).unwrap_or(false) {
+            for &w in &wins {
+                if is_editor_win(lua, w) && api.win_get_buf(w).ok() == Some(last_buf) {
+                    return Ok(last_buf);
+                }
+            }
+        }
+    }
+
+    for w in wins {
+        if is_editor_win(lua, w) {
+            if let Ok(b) = api.win_get_buf(w) {
+                nvim::state_mut::<TablineState>(lua)?.last_editor_buf = Some(b);
+                return Ok(b);
+            }
+        }
+    }
+
+    Ok(cur_buf)
+}
+
 fn render_inner(lua: &Lua) -> LuaResult<String> {
     let api = nvim::api(lua)?;
-    let current = api.get_current_buf()?;
+    let current = active_editor_buf(lua)?;
     let hovered = nvim::state_ref::<TablineState>(lua)?.hovered_buf;
     let prefix = tree_offset_prefix(lua)?;
     let cfg = read_config(lua)?;
