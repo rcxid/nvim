@@ -98,16 +98,13 @@ impl Preview {
         }
         let row = i64::try_from(line.max(1)).unwrap_or(1);
         let _ = api.win_set_cursor(lua, self.popup.win, row, 0);
-        let vim: LuaTable = lua.globals().get("vim")?;
-        let api_tbl: LuaTable = vim.get("api")?;
-        let win_call: LuaFunction = api_tbl.get("nvim_win_call")?;
-        let _ = win_call.call::<()>((
+        let _ = api.win_call(
             self.popup.win,
             lua.create_function(|lua, ()| {
                 let _ = nvim::api(lua)?.cmd("normal! zz");
                 Ok(())
             })?,
-        ));
+        );
         Ok(())
     }
 

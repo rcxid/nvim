@@ -720,9 +720,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
                     }
                     let api = nvim::api(lua)?;
                     let _ = api.del_augroup_by_id(augroup);
-                    let vim: LuaTable = lua.globals().get("vim")?;
-                    let schedule: LuaFunction = vim.get("schedule")?;
-                    schedule.call::<()>(lua.create_function(|lua, ()| {
+                    api.schedule(lua.create_function(|lua, ()| {
                         let _ = nvim::api(lua)?.cmd("redrawtabline");
                         Ok(())
                     })?)?;

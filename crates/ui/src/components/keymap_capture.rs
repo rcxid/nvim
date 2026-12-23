@@ -147,13 +147,9 @@ fn render_capture(
 }
 
 fn capture_next_key(lua: &Lua) -> LuaResult<String> {
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let fn_tbl: LuaTable = vim.get("fn")?;
-    let getcharstr: LuaFunction = fn_tbl.get("getcharstr")?;
-    let keytrans: LuaFunction = fn_tbl.get("keytrans")?;
-    let raw: String = getcharstr.call(())?;
-    let translated: String = keytrans.call(raw)?;
-    Ok(translated)
+    let api = nvim::api(lua)?;
+    let raw = api.getcharstr()?;
+    api.keytrans(&raw)
 }
 
 fn start_capture(
@@ -182,8 +178,6 @@ fn start_capture(
     };
     render_capture(lua, &popup, &title, &target_desc, &[])?;
 
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let schedule: LuaFunction = vim.get("schedule")?;
     let step = lua.create_function(move |lua, ()| {
         let mut captured: Vec<String> = Vec::new();
         loop {
@@ -241,7 +235,7 @@ fn start_capture(
         }
         Ok(())
     })?;
-    schedule.call::<()>(step)
+    nvim::api(lua)?.schedule(step)
 }
 
 impl KeymapCapture {

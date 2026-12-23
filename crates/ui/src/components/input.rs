@@ -74,12 +74,8 @@ impl Input {
         }
 
         let popup = Popup::open(lua, rect, popup_opts)?;
-        let vim: LuaTable = lua.globals().get("vim")?;
-        let fn_tbl: LuaTable = vim.get("fn")?;
-        let prompt_setprompt: LuaFunction = fn_tbl.get("prompt_setprompt")?;
-        prompt_setprompt.call::<()>((popup.buf, opts.prompt.as_str()))?;
-
         let api = nvim::api(lua)?;
+        api.prompt_setprompt(popup.buf, opts.prompt.as_str())?;
         if !opts.default.is_empty() {
             api.buf_set_lines(
                 popup.buf,

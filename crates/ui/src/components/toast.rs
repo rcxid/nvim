@@ -278,13 +278,11 @@ impl Toast {
         relayout_position(lua, opts.position)?;
 
         if opts.timeout_ms > 0 {
-            let vim: LuaTable = lua.globals().get("vim")?;
-            let defer_fn: LuaFunction = vim.get("defer_fn")?;
             let cb = lua.create_function(move |lua, ()| {
                 let _ = dismiss(lua, id);
                 Ok(())
             })?;
-            defer_fn.call::<()>((cb, opts.timeout_ms))?;
+            nvim::api(lua)?.defer_fn(cb, opts.timeout_ms)?;
         }
         Ok(())
     }

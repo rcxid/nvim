@@ -305,9 +305,6 @@ pub(crate) fn spawn_instance(lua: &Lua, mode: TermMode) -> LuaResult<TermInstanc
     open_win_for_instance(lua, &instance, mode)?;
 
     // Start shell inside the newly attached terminal buffer.
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let fn_tbl: LuaTable = vim.get("fn")?;
-    let termopen: LuaFunction = fn_tbl.get("termopen")?;
     let opts = lua.create_table_with_capacity(0, 2)?;
     opts.set("cwd", cwd)?;
     opts.set(
@@ -322,7 +319,7 @@ pub(crate) fn spawn_instance(lua: &Lua, mode: TermMode) -> LuaResult<TermInstanc
             Ok(())
         })?,
     )?;
-    let _ = termopen.call::<i64>((shell.as_str(), opts))?;
+    let _ = nvim::api(lua)?.termopen(shell.as_str(), &opts)?;
     enter_terminal_insert(lua)?;
     Ok(instance)
 }

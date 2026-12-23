@@ -41,17 +41,14 @@ fn define_highlights(lua: &Lua) -> LuaResult<()> {
     }
 
     // Match the StatusLine background so zone dividers blend seamlessly without a dark gap.
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let api_tbl: LuaTable = vim.get("api")?;
-    let get_hl: LuaFunction = api_tbl.get("nvim_get_hl")?;
     let sl_opts = lua.create_table_with_capacity(0, 2)?;
     sl_opts.set("name", "StatusLine")?;
     sl_opts.set("link", false)?;
-    let sl_hl: LuaTable = get_hl.call((0, sl_opts))?;
+    let sl_hl = api.get_hl(0, &sl_opts)?;
     let sep_opts = lua.create_table_with_capacity(0, 2)?;
     sep_opts.set("name", "Comment")?;
     sep_opts.set("link", false)?;
-    let fg_hl: LuaTable = get_hl.call((0, sep_opts))?;
+    let fg_hl = api.get_hl(0, &sep_opts)?;
 
     let div_spec = lua.create_table_with_capacity(0, 2)?;
     if let Ok(bg) = sl_hl.get::<i64>("bg") {
@@ -73,17 +70,7 @@ fn define_highlights(lua: &Lua) -> LuaResult<()> {
 }
 
 fn require_core_module(lua: &Lua, name: &str) -> LuaResult<Option<LuaTable>> {
-    let package: LuaTable = lua.globals().get("package")?;
-    let loaded: LuaTable = package.get("loaded")?;
-    let core: LuaValue = loaded.get("nvim_core")?;
-    let LuaValue::Table(core_tbl) = core else {
-        return Ok(None);
-    };
-    let module: LuaValue = core_tbl.get(name)?;
-    match module {
-        LuaValue::Table(tbl) => Ok(Some(tbl)),
-        _ => Ok(None),
-    }
+    nvim::api(lua)?.loaded_core_module(name)
 }
 
 fn refresh_branch(lua: &Lua) -> LuaResult<()> {
@@ -113,18 +100,10 @@ fn is_editor_win(lua: &Lua, win: i64) -> bool {
     if !api.win_is_valid(win).unwrap_or(false) {
         return false;
     }
-    let Ok(vim) = lua.globals().get::<LuaTable>("vim") else {
-        return false;
-    };
-    let Ok(api_tbl) = vim.get::<LuaTable>("api") else {
-        return false;
-    };
-    if let Ok(get_cfg) = api_tbl.get::<LuaFunction>("nvim_win_get_config") {
-        if let Ok(cfg) = get_cfg.call::<LuaTable>(win) {
-            if let Ok(rel) = cfg.get::<String>("relative") {
-                if !rel.is_empty() {
-                    return false;
-                }
+    if let Ok(cfg) = api.win_get_config(win) {
+        if let Ok(rel) = cfg.get::<String>("relative") {
+            if !rel.is_empty() {
+                return false;
             }
         }
     }
@@ -141,16 +120,9 @@ fn is_editor_win(lua: &Lua, win: i64) -> bool {
 }
 
 fn tabpage_wins(lua: &Lua) -> Vec<i64> {
-    let Ok(vim) = lua.globals().get::<LuaTable>("vim") else {
-        return Vec::new();
-    };
-    let Ok(api_tbl) = vim.get::<LuaTable>("api") else {
-        return Vec::new();
-    };
-    let Ok(list_wins) = api_tbl.get::<LuaFunction>("nvim_tabpage_list_wins") else {
-        return Vec::new();
-    };
-    list_wins.call::<Vec<i64>>(0).unwrap_or_default()
+    nvim::api(lua)
+        .and_then(|api| api.tabpage_list_wins(0))
+        .unwrap_or_default()
 }
 
 fn find_editor_target(lua: &Lua) -> Option<ResolvedTarget> {
@@ -216,21 +188,9 @@ fn resolve_target(lua: &Lua) -> LuaResult<ResolvedTarget> {
 }
 
 fn get_mode_code(lua: &Lua) -> String {
-    let Ok(vim) = lua.globals().get::<LuaTable>("vim") else {
-        return "n".to_string();
-    };
-    let Ok(api_tbl) = vim.get::<LuaTable>("api") else {
-        return "n".to_string();
-    };
-    let Ok(get_mode) = api_tbl.get::<LuaFunction>("nvim_get_mode") else {
-        return "n".to_string();
-    };
-    if let Ok(tbl) = get_mode.call::<LuaTable>(()) {
-        if let Ok(mode) = tbl.get::<String>("mode") {
-            return mode;
-        }
-    }
-    "n".to_string()
+    nvim::api(lua)
+        .and_then(|api| api.get_mode())
+        .unwrap_or_else(|_| "n".to_string())
 }
 
 fn get_file_label_and_suffix(lua: &Lua, buf: i64) -> LuaResult<FileMeta> {
@@ -239,12 +199,7 @@ fn get_file_label_and_suffix(lua: &Lua, buf: i64) -> LuaResult<FileMeta> {
     let label = if raw_name.is_empty() {
         "[No Name]".to_string()
     } else {
-        let vim: LuaTable = lua.globals().get("vim")?;
-        let fn_tbl: LuaTable = vim.get("fn")?;
-        let fnamemodify: LuaFunction = fn_tbl.get("fnamemodify")?;
-        fnamemodify
-            .call::<String>((raw_name.as_str(), ":~:."))
-            .unwrap_or(raw_name)
+        api.fnamemodify(&raw_name, ":~:.").unwrap_or(raw_name)
     };
 
     let modified = api
@@ -277,48 +232,13 @@ struct FileMeta {
     suffix: String,
 }
 
-struct DiagCounts {
-    errors: i64,
-    warnings: i64,
-}
-
-fn get_diagnostics(lua: &Lua, buf: i64) -> DiagCounts {
-    let Ok(vim) = lua.globals().get::<LuaTable>("vim") else {
-        return DiagCounts {
+fn get_diagnostics(lua: &Lua, buf: i64) -> nvim::DiagCounts {
+    nvim::api(lua)
+        .and_then(|api| api.diagnostic_counts(buf))
+        .unwrap_or(nvim::DiagCounts {
             errors: 0,
             warnings: 0,
-        };
-    };
-    let Ok(diag_tbl) = vim.get::<LuaTable>("diagnostic") else {
-        return DiagCounts {
-            errors: 0,
-            warnings: 0,
-        };
-    };
-    let Ok(count_fn) = diag_tbl.get::<LuaFunction>("count") else {
-        return DiagCounts {
-            errors: 0,
-            warnings: 0,
-        };
-    };
-    let Ok(sev_tbl) = diag_tbl.get::<LuaTable>("severity") else {
-        return DiagCounts {
-            errors: 0,
-            warnings: 0,
-        };
-    };
-    let err_key: i64 = sev_tbl.get("ERROR").unwrap_or(1);
-    let warn_key: i64 = sev_tbl.get("WARN").unwrap_or(2);
-    let Ok(counts) = count_fn.call::<LuaTable>(buf) else {
-        return DiagCounts {
-            errors: 0,
-            warnings: 0,
-        };
-    };
-    DiagCounts {
-        errors: counts.get(err_key).unwrap_or(0),
-        warnings: counts.get(warn_key).unwrap_or(0),
-    }
+        })
 }
 
 fn get_cursor_text(lua: &Lua, win: i64, buf: i64) -> String {

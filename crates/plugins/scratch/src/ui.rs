@@ -95,21 +95,16 @@ fn scratch_dir(lua: &Lua) -> LuaResult<String> {
 }
 
 fn today_local(lua: &Lua) -> LuaResult<String> {
-    let os: LuaTable = lua.globals().get("os")?;
-    let date: LuaFunction = os.get("date")?;
-    date.call("%Y%m%d")
+    nvim::api(lua)?.os_date("%Y%m%d", None)
 }
 
 fn format_mtime(lua: &Lua, secs: u64) -> String {
     if secs == 0 {
         return String::new();
     }
-    let res: LuaResult<String> = (|| {
-        let os: LuaTable = lua.globals().get("os")?;
-        let date: LuaFunction = os.get("date")?;
-        date.call(("%Y-%m-%d %H:%M", secs))
-    })();
-    res.unwrap_or_default()
+    nvim::api(lua)
+        .and_then(|api| api.os_date("%Y-%m-%d %H:%M", Some(secs)))
+        .unwrap_or_default()
 }
 
 fn format_size(bytes: u64) -> String {

@@ -8,6 +8,13 @@ use std::rc::Rc;
 use anyhow::Context;
 use mlua::prelude::*;
 
+/// LSP diagnostic error and warning counts for a buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiagCounts {
+    pub errors: i64,
+    pub warnings: i64,
+}
+
 /// 1-based line (`row`) and 0-based byte column (`col`) position returned by Neovim APIs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorPos {
@@ -87,8 +94,23 @@ pub struct NvimApi {
     fn_line: LuaFunction,
     fn_setreg: LuaFunction,
     set_hl: LuaFunction,
+    get_hl: LuaFunction,
+    win_call: LuaFunction,
+    tabpage_list_wins: LuaFunction,
+    get_mode: LuaFunction,
     replace_termcodes: LuaFunction,
     feedkeys: LuaFunction,
+    schedule: LuaFunction,
+    defer_fn: LuaFunction,
+    fn_termopen: LuaFunction,
+    fn_prompt_setprompt: LuaFunction,
+    fn_getcharstr: LuaFunction,
+    fn_keytrans: LuaFunction,
+    diagnostic_count: LuaFunction,
+    diagnostic_err_key: i64,
+    diagnostic_warn_key: i64,
+    package_loaded: LuaTable,
+    os_date: LuaFunction,
     notify: LuaFunction,
     ui_input: LuaFunction,
     ui_select: LuaFunction,
@@ -102,6 +124,10 @@ impl NvimApi {
         let keymap: LuaTable = vim.get("keymap")?;
         let filetype: LuaTable = vim.get("filetype")?;
         let ui: LuaTable = vim.get("ui")?;
+        let diagnostic: LuaTable = vim.get("diagnostic")?;
+        let severity: LuaTable = diagnostic.get("severity")?;
+        let package: LuaTable = lua.globals().get("package")?;
+        let os_tbl: LuaTable = lua.globals().get("os")?;
         Ok(Self {
             create_buf: api.get("nvim_create_buf")?,
             buf_is_valid: api.get("nvim_buf_is_valid")?,
@@ -149,8 +175,23 @@ impl NvimApi {
             fn_line: vfn.get("line")?,
             fn_setreg: vfn.get("setreg")?,
             set_hl: api.get("nvim_set_hl")?,
+            get_hl: api.get("nvim_get_hl")?,
+            win_call: api.get("nvim_win_call")?,
+            tabpage_list_wins: api.get("nvim_tabpage_list_wins")?,
+            get_mode: api.get("nvim_get_mode")?,
             replace_termcodes: api.get("nvim_replace_termcodes")?,
             feedkeys: api.get("nvim_feedkeys")?,
+            schedule: vim.get("schedule")?,
+            defer_fn: vim.get("defer_fn")?,
+            fn_termopen: vfn.get("termopen")?,
+            fn_prompt_setprompt: vfn.get("prompt_setprompt")?,
+            fn_getcharstr: vfn.get("getcharstr")?,
+            fn_keytrans: vfn.get("keytrans")?,
+            diagnostic_count: diagnostic.get("count")?,
+            diagnostic_err_key: severity.get("ERROR").unwrap_or(1),
+            diagnostic_warn_key: severity.get("WARN").unwrap_or(2),
+            package_loaded: package.get("loaded")?,
+            os_date: os_tbl.get("date")?,
             notify: vim.get("notify")?,
             ui_input: ui.get("input")?,
             ui_select: ui.get("select")?,
@@ -436,9 +477,77 @@ impl NvimApi {
         self.set_hl.call((ns_id, name, spec))
     }
 
+    pub fn get_hl(&self, ns_id: i64, opts: &LuaTable) -> LuaResult<LuaTable> {
+        self.get_hl.call((ns_id, opts))
+    }
+
+    pub fn win_call(&self, win: i64, callback: LuaFunction) -> LuaResult<()> {
+        self.win_call.call((win, callback))
+    }
+
+    pub fn tabpage_list_wins(&self, tabpage: i64) -> LuaResult<Vec<i64>> {
+        self.tabpage_list_wins.call(tabpage)
+    }
+
+    pub fn get_mode(&self) -> LuaResult<String> {
+        let tbl: LuaTable = self.get_mode.call(())?;
+        tbl.get("mode")
+    }
+
     pub fn feedkeys(&self, keys: &str, mode: &str, escape_ks: bool) -> LuaResult<()> {
         let termcodes: LuaString = self.replace_termcodes.call((keys, true, false, true))?;
         self.feedkeys.call((termcodes, mode, escape_ks))
+    }
+
+    pub fn schedule(&self, callback: LuaFunction) -> LuaResult<()> {
+        self.schedule.call(callback)
+    }
+
+    pub fn defer_fn(&self, callback: LuaFunction, timeout_ms: u64) -> LuaResult<()> {
+        self.defer_fn.call((callback, timeout_ms))
+    }
+
+    pub fn termopen(&self, cmd: &str, opts: &LuaTable) -> LuaResult<i64> {
+        self.fn_termopen.call((cmd, opts))
+    }
+
+    pub fn prompt_setprompt(&self, buf: i64, prompt: &str) -> LuaResult<()> {
+        self.fn_prompt_setprompt.call((buf, prompt))
+    }
+
+    pub fn getcharstr(&self) -> LuaResult<String> {
+        self.fn_getcharstr.call(())
+    }
+
+    pub fn keytrans(&self, raw: &str) -> LuaResult<String> {
+        self.fn_keytrans.call(raw)
+    }
+
+    pub fn diagnostic_counts(&self, buf: i64) -> LuaResult<DiagCounts> {
+        let counts: LuaTable = self.diagnostic_count.call(buf)?;
+        Ok(DiagCounts {
+            errors: counts.get(self.diagnostic_err_key).unwrap_or(0),
+            warnings: counts.get(self.diagnostic_warn_key).unwrap_or(0),
+        })
+    }
+
+    pub fn loaded_core_module(&self, name: &str) -> LuaResult<Option<LuaTable>> {
+        let core: LuaValue = self.package_loaded.get("nvim_core")?;
+        let LuaValue::Table(core_tbl) = core else {
+            return Ok(None);
+        };
+        let module: LuaValue = core_tbl.get(name)?;
+        match module {
+            LuaValue::Table(tbl) => Ok(Some(tbl)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn os_date(&self, fmt: &str, secs: Option<u64>) -> LuaResult<String> {
+        match secs {
+            Some(s) => self.os_date.call((fmt, s)),
+            None => self.os_date.call(fmt),
+        }
     }
 
     pub fn notify_info(&self, msg: &str) -> LuaResult<()> {
