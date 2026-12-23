@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+chrono = { workspace = true }
 mlua = { workspace = true }
 nvim_core_types = { workspace = true }
 nvim_sdk = { workspace = true }

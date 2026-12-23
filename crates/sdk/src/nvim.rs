@@ -110,7 +110,6 @@ pub struct NvimApi {
     diagnostic_err_key: i64,
     diagnostic_warn_key: i64,
     package_loaded: LuaTable,
-    os_date: LuaFunction,
     notify: LuaFunction,
     ui_input: LuaFunction,
     ui_select: LuaFunction,
@@ -127,7 +126,6 @@ impl NvimApi {
         let diagnostic: LuaTable = vim.get("diagnostic")?;
         let severity: LuaTable = diagnostic.get("severity")?;
         let package: LuaTable = lua.globals().get("package")?;
-        let os_tbl: LuaTable = lua.globals().get("os")?;
         Ok(Self {
             create_buf: api.get("nvim_create_buf")?,
             buf_is_valid: api.get("nvim_buf_is_valid")?,
@@ -191,7 +189,6 @@ impl NvimApi {
             diagnostic_err_key: severity.get("ERROR").unwrap_or(1),
             diagnostic_warn_key: severity.get("WARN").unwrap_or(2),
             package_loaded: package.get("loaded")?,
-            os_date: os_tbl.get("date")?,
             notify: vim.get("notify")?,
             ui_input: ui.get("input")?,
             ui_select: ui.get("select")?,
@@ -540,13 +537,6 @@ impl NvimApi {
         match module {
             LuaValue::Table(tbl) => Ok(Some(tbl)),
             _ => Ok(None),
-        }
-    }
-
-    pub fn os_date(&self, fmt: &str, secs: Option<u64>) -> LuaResult<String> {
-        match secs {
-            Some(s) => self.os_date.call((fmt, s)),
-            None => self.os_date.call(fmt),
         }
     }
 

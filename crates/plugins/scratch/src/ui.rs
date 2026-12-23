@@ -94,16 +94,23 @@ fn scratch_dir(lua: &Lua) -> LuaResult<String> {
         .to_string())
 }
 
-fn today_local(lua: &Lua) -> LuaResult<String> {
-    nvim::api(lua)?.os_date("%Y%m%d", None)
+fn today_local() -> String {
+    chrono::Local::now().format("%Y%m%d").to_string()
 }
 
-fn format_mtime(lua: &Lua, secs: u64) -> String {
+fn format_mtime(secs: u64) -> String {
     if secs == 0 {
         return String::new();
     }
-    nvim::api(lua)
-        .and_then(|api| api.os_date("%Y-%m-%d %H:%M", Some(secs)))
+    let Ok(ts) = i64::try_from(secs) else {
+        return String::new();
+    };
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|dt| {
+            dt.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -245,7 +252,7 @@ fn render_list(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         let meta = format!(
             "{}  {}",
             format_size(file.size),
-            format_mtime(lua, file.modified_secs)
+            format_mtime(file.modified_secs)
         );
         lines.push(StyledLine::plain(format!(" {:<24}  ", file.name)).push_styled(meta, "Comment"));
     }
@@ -290,7 +297,7 @@ fn create_with_ext_inner(
         remember_file_type(lua, &safe_ext)?;
     }
     let dir = scratch_dir(lua)?;
-    let today = today_local(lua)?;
+    let today = today_local();
     match crate::create_file_with_date(&dir, name, &safe_ext, &today) {
         Ok(path) => {
             let file_name = Path::new(&path)
@@ -369,7 +376,7 @@ fn render_new_result(lua: &Lua) -> LuaResult<()> {
         StyledLine::styled(format!("Invalid type: {err}"), "DiagnosticError")
     } else if let Some(ext) = selected_ext {
         let dir = scratch_dir(lua)?;
-        let today = today_local(lua)?;
+        let today = today_local();
         let name = crate::preview_daily_name(&dir, &ext, &today)
             .unwrap_or_else(|_| format!("scratch-{today}-000000.{ext}"));
         StyledLine::plain("File: ").push_styled(name, "String")

@@ -71,5 +71,6 @@ nvim_core_types = { workspace = true }
 - **通用模块禁止耦合业务插件**：`settings_ui`、`crates/ui`、`crates/sdk` 等通用层禁止硬编码具体业务插件 ID 或 key（如 `if plugin_id == "dock"`）；跨插件扩展必须通过 `Plugin` trait hook、`nvim_sdk` 通用注册表（如 `settings::register_options` / `dock::register_items`）在 `crates/bridge` 中统一组装注入。
 - **快捷键动作纯 Rust 自注册**：业务插件的可配置快捷键动作优先通过 `Plugin::actions() -> Vec<ActionSpec>` 在 Rust 侧声明（复用 `keys::XXX.key` 与 Rust 函数指针），由 `crates/bridge` 汇总并调用 `nvim_sdk::settings::register_actions`，避免 `Rust -> Lua -> Rust` 转发。`settings.register_action` 仅保留给纯 Lua 自定义动作或覆写。
 - **禁止插件直接调用 `lua.globals().get(...)`**：`crates/plugins/*` 与 `crates/ui` 禁止直接通过 `lua.globals().get("vim")`（或 `"os"` / `"package"`）获取 Neovim / Lua 模块；必须统一封装到 `nvim_sdk::nvim::NvimApi` 中缓存复用，并通过 `nvim::api(lua)?` 调用。
+- **优先使用 Rust 标准库 / Crate**：除 Neovim 提供的宿主 `vim` API 外，凡能用 Rust 标准库或 crate 解决的能力（如日期时间 `chrono`），禁止调用 Lua 标准库模块（如 `os`）。
 - **线程安全**：后续引入后台线程时，禁止在子线程直接调用 Lua 或 Neovim API，需通过 `vim.uv.new_async()` 回到主线程执行。
 - **懒加载**：`nvim_core` 顶层导出使用 `__index` 元表对子模块按需初始化。
