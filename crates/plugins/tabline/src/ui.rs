@@ -1,7 +1,11 @@
 //! Neovim integration for the configurable `tabline` plugin.
 
 use mlua::prelude::*;
-use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_sdk::{
+    nvim,
+    panel::{self, PanelSlot},
+    plugin::Plugin,
+};
 
 use crate::{
     TablinePlugin,
@@ -60,55 +64,19 @@ fn pad_to_width(lua: &Lua, text: &str, width: i64) -> LuaResult<String> {
 }
 
 fn tree_offset_prefix(lua: &Lua) -> LuaResult<PrefixResult> {
-    let api = nvim::api(lua)?;
-    let Ok(Some(tree_tbl)) = api.loaded_core_module("tree") else {
-        return Ok(PrefixResult {
-            text: String::new(),
-            width: 0,
-        });
-    };
-    let Ok(width_fn) = tree_tbl.get::<LuaFunction>("width") else {
-        return Ok(PrefixResult {
-            text: String::new(),
-            width: 0,
-        });
-    };
-    let w = width_fn.call::<i64>(()).unwrap_or(0);
+    let w = panel::slot_width(lua, PanelSlot::Left)?;
     if w <= 0 {
         return Ok(PrefixResult {
             text: String::new(),
             width: 0,
         });
     }
-    let title = TablinePlugin::settings(lua).get(keys::TREE_TITLE);
+    let title = panel::slot_title(lua, PanelSlot::Left)?;
     let padded = escape_statusline(&pad_to_width(lua, &title, w)?);
     Ok(PrefixResult {
         text: format!("%#Normal#{padded}%#WinSeparator#│"),
         width: w + 1,
     })
-}
-
-fn is_editor_win(lua: &Lua, win: i64) -> bool {
-    let Ok(api) = nvim::api(lua) else {
-        return false;
-    };
-    if let Ok(cfg) = api.win_get_config(win) {
-        if let Ok(rel) = cfg.get::<String>("relative") {
-            if !rel.is_empty() {
-                return false;
-            }
-        }
-    }
-    let Ok(buf) = api.win_get_buf(win) else {
-        return false;
-    };
-    let buftype = api
-        .get_buf_option_str(lua, buf, "buftype")
-        .unwrap_or_default();
-    let filetype = api
-        .get_buf_option_str(lua, buf, "filetype")
-        .unwrap_or_default();
-    buftype.is_empty() && filetype != "nvim_core_tree"
 }
 
 fn click_inner(lua: &Lua, bufnr: i64) -> LuaResult<()> {
@@ -117,17 +85,16 @@ fn click_inner(lua: &Lua, bufnr: i64) -> LuaResult<()> {
         return Ok(());
     }
     let cur_win = api.get_current_win()?;
-    if !is_editor_win(lua, cur_win) {
-        let maybe_target = api
-            .list_wins()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|&w| is_editor_win(lua, w));
+    if !panel::is_center_win(lua, cur_win) {
+        drop(api);
+        let maybe_target = panel::find_center_win(lua)?;
+        let api = nvim::api(lua)?;
         if let Some(target) = maybe_target {
             api.set_current_win(target)?;
         } else {
             api.cmd("rightbelow vsplit")?;
         }
+        return api.set_current_buf(bufnr);
     }
     api.set_current_buf(bufnr)
 }
@@ -216,7 +183,7 @@ fn active_editor_buf(lua: &Lua) -> LuaResult<i64> {
     let api = nvim::api(lua)?;
     let cur_win = api.get_current_win()?;
     let cur_buf = api.get_current_buf()?;
-    if is_editor_win(lua, cur_win) {
+    if panel::is_center_win(lua, cur_win) {
         nvim::state_mut::<TablineState>(lua)?.last_editor_buf = Some(cur_buf);
         return Ok(cur_buf);
     }
@@ -226,19 +193,17 @@ fn active_editor_buf(lua: &Lua) -> LuaResult<i64> {
     if let Some(last_buf) = cached {
         if api.buf_is_valid(last_buf).unwrap_or(false) {
             for &w in &wins {
-                if is_editor_win(lua, w) && api.win_get_buf(w).ok() == Some(last_buf) {
+                if panel::is_center_win(lua, w) && api.win_get_buf(w).ok() == Some(last_buf) {
                     return Ok(last_buf);
                 }
             }
         }
     }
 
-    for w in wins {
-        if is_editor_win(lua, w) {
-            if let Ok(b) = api.win_get_buf(w) {
-                nvim::state_mut::<TablineState>(lua)?.last_editor_buf = Some(b);
-                return Ok(b);
-            }
+    if let Some(w) = panel::find_center_win(lua)? {
+        if let Ok(b) = api.win_get_buf(w) {
+            nvim::state_mut::<TablineState>(lua)?.last_editor_buf = Some(b);
+            return Ok(b);
         }
     }
 

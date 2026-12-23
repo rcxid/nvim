@@ -21,6 +21,7 @@ pub enum PanelSlot {
 pub struct PanelEntry {
     pub slot: PanelSlot,
     pub id: &'static str,
+    pub title: &'static str,
     pub win: i64,
     pub buf: i64,
     pub fixed_size: i64,
@@ -114,6 +115,14 @@ pub fn slot_width(lua: &Lua, slot: PanelSlot) -> LuaResult<i64> {
     Ok(api.win_get_width(win).unwrap_or(0))
 }
 
+/// Return the declared `title` of the panel occupying `slot`, or an empty string if none.
+pub fn slot_title(lua: &Lua, slot: PanelSlot) -> LuaResult<String> {
+    let maybe_title = nvim::state_ref::<PanelStore>(lua)?
+        .first_in_slot(slot)
+        .map(|e| e.title.to_string());
+    Ok(maybe_title.unwrap_or_default())
+}
+
 /// Return the declared `fixed_size` of the panel occupying `slot`, or `0` if none is registered.
 pub fn slot_fixed_size(lua: &Lua, slot: PanelSlot) -> LuaResult<i64> {
     Ok(nvim::state_ref::<PanelStore>(lua)?
@@ -146,6 +155,7 @@ mod tests {
         store.register(PanelEntry {
             slot: PanelSlot::Left,
             id: "alpha",
+            title: " Alpha",
             win: 10,
             buf: 1,
             fixed_size: 30,
@@ -155,12 +165,17 @@ mod tests {
             store.first_in_slot(PanelSlot::Left).map(|e| e.id),
             Some("alpha")
         );
+        assert_eq!(
+            store.first_in_slot(PanelSlot::Left).map(|e| e.title),
+            Some(" Alpha")
+        );
         assert_eq!(store.first_in_slot(PanelSlot::Right), None);
 
         // Replacing same id updates win and fixed_size without duplicating.
         store.register(PanelEntry {
             slot: PanelSlot::Left,
             id: "alpha",
+            title: " Alpha",
             win: 11,
             buf: 1,
             fixed_size: 32,
@@ -176,6 +191,7 @@ mod tests {
         store.register(PanelEntry {
             slot: PanelSlot::Bottom,
             id: "beta",
+            title: " Beta",
             win: 20,
             buf: 2,
             fixed_size: 14,

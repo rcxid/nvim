@@ -13,7 +13,6 @@ pub mod keys {
     pub const PAD_WIDTH: SettingKey<i64> = SettingKey::new("pad_width");
     pub const SEPARATOR: SettingKey<String> = SettingKey::new("separator");
     pub const SHOW_MODIFIED_DOT: SettingKey<bool> = SettingKey::new("show_modified_dot");
-    pub const TREE_TITLE: SettingKey<String> = SettingKey::new("tree_title");
 }
 
 /// Returns the settings schema declared by the `tabline` plugin.
@@ -55,13 +54,6 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(true),
             },
-            SettingItem {
-                key: keys::TREE_TITLE.key.into(),
-                label: "Tree sidebar title".into(),
-                description: "Header label rendered above the open file tree sidebar.".into(),
-                kind: SettingKind::String,
-                default: SettingValue::String(" Explorer".into()),
-            },
         ],
     }
 }
@@ -82,7 +74,6 @@ mod tests {
                 "pad_width",
                 "separator",
                 "show_modified_dot",
-                "tree_title",
             ]
         );
     }

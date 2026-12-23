@@ -753,6 +753,7 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
         PanelEntry {
             slot: PanelSlot::Left,
             id: crate::PLUGIN_ID,
+            title: " Explorer",
             win,
             buf,
             fixed_size,

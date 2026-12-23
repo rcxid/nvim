@@ -2,7 +2,11 @@
 
 use mlua::prelude::*;
 use nvim_core_types::dock::DockItemKind;
-use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_sdk::{
+    nvim,
+    panel::{self, PanelSlot},
+    plugin::Plugin,
+};
 
 use crate::{
     DockPlugin,
@@ -93,32 +97,6 @@ fn refresh_branch(lua: &Lua) -> LuaResult<()> {
     Ok(())
 }
 
-fn is_editor_win(lua: &Lua, win: i64) -> bool {
-    let Ok(api) = nvim::api(lua) else {
-        return false;
-    };
-    if !api.win_is_valid(win).unwrap_or(false) {
-        return false;
-    }
-    if let Ok(cfg) = api.win_get_config(win) {
-        if let Ok(rel) = cfg.get::<String>("relative") {
-            if !rel.is_empty() {
-                return false;
-            }
-        }
-    }
-    let Ok(buf) = api.win_get_buf(win) else {
-        return false;
-    };
-    let buftype = api
-        .get_buf_option_str(lua, buf, "buftype")
-        .unwrap_or_default();
-    let filetype = api
-        .get_buf_option_str(lua, buf, "filetype")
-        .unwrap_or_default();
-    buftype != "terminal" && filetype != "nvim_core_tree"
-}
-
 fn tabpage_wins(lua: &Lua) -> Vec<i64> {
     nvim::api(lua)
         .and_then(|api| api.tabpage_list_wins(0))
@@ -133,7 +111,7 @@ fn find_editor_target(lua: &Lua) -> Option<ResolvedTarget> {
     if let Some(target_buf) = last_buf {
         if api.buf_is_valid(target_buf).unwrap_or(false) {
             for &w in &wins {
-                if api.win_get_buf(w).ok() == Some(target_buf) && is_editor_win(lua, w) {
+                if api.win_get_buf(w).ok() == Some(target_buf) && panel::is_center_win(lua, w) {
                     return Some(ResolvedTarget {
                         win: w,
                         buf: target_buf,
@@ -144,19 +122,16 @@ fn find_editor_target(lua: &Lua) -> Option<ResolvedTarget> {
         }
     }
 
-    for w in wins {
-        if is_editor_win(lua, w) {
-            if let Ok(b) = api.win_get_buf(w) {
-                if let Ok(mut st) = nvim::state_mut::<DockState>(lua) {
-                    st.last_file_buf = Some(b);
-                }
-                return Some(ResolvedTarget {
-                    win: w,
-                    buf: b,
-                    from_fallback: true,
-                });
-            }
+    let w = panel::find_center_win(lua).ok()??;
+    if let Ok(b) = api.win_get_buf(w) {
+        if let Ok(mut st) = nvim::state_mut::<DockState>(lua) {
+            st.last_file_buf = Some(b);
         }
+        return Some(ResolvedTarget {
+            win: w,
+            buf: b,
+            from_fallback: true,
+        });
     }
     None
 }
@@ -167,7 +142,7 @@ fn resolve_target(lua: &Lua) -> LuaResult<ResolvedTarget> {
     let raw_buf = api.win_get_buf(raw_win)?;
     drop(api);
 
-    if is_editor_win(lua, raw_win) {
+    if panel::is_center_win(lua, raw_win) {
         nvim::state_mut::<DockState>(lua)?.last_file_buf = Some(raw_buf);
         return Ok(ResolvedTarget {
             win: raw_win,
@@ -273,23 +248,27 @@ fn read_layout_config(lua: &Lua) -> LuaResult<DockLayoutConfig> {
 
 fn collect_active_actions(lua: &Lua) -> Vec<String> {
     let mut active = Vec::new();
-    if let Ok(Some(tree_tbl)) = require_core_module(lua, "tree") {
-        if let Ok(width_fn) = tree_tbl.get::<LuaFunction>("width") {
-            if width_fn.call::<i64>(()).unwrap_or(0) > 0 {
-                active.push("tree".to_string());
+    if let Ok(snapshot) = panel::entries(lua) {
+        for entry in snapshot {
+            if entry.slot == PanelSlot::Left || entry.slot == PanelSlot::Bottom {
+                if !active.iter().any(|id| id == entry.id) {
+                    active.push(entry.id.to_string());
+                }
             }
         }
     }
-    if let Ok(api) = nvim::api(lua) {
-        let has_term = tabpage_wins(lua).into_iter().any(|w| {
-            api.win_get_buf(w).ok().is_some_and(|b| {
-                api.get_buf_option_str(lua, b, "buftype")
-                    .unwrap_or_default()
-                    == "terminal"
-            })
-        });
-        if has_term {
-            active.push("terminal".to_string());
+    if !active.iter().any(|id| id == "terminal") {
+        if let Ok(api) = nvim::api(lua) {
+            let has_term = tabpage_wins(lua).into_iter().any(|w| {
+                api.win_get_buf(w).ok().is_some_and(|b| {
+                    api.get_buf_option_str(lua, b, "buftype")
+                        .unwrap_or_default()
+                        == "terminal"
+                })
+            });
+            if has_term {
+                active.push("terminal".to_string());
+            }
         }
     }
     active

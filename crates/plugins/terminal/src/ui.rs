@@ -174,6 +174,7 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
                     PanelEntry {
                         slot: PanelSlot::Bottom,
                         id: crate::PLUGIN_ID,
+                        title: " Terminal",
                         win: existing,
                         buf: instance.buf,
                         fixed_size: h,
@@ -218,6 +219,7 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
                 PanelEntry {
                     slot: PanelSlot::Bottom,
                     id: crate::PLUGIN_ID,
+                    title: " Terminal",
                     win: w,
                     buf: instance.buf,
                     fixed_size: h,

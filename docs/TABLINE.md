@@ -28,7 +28,6 @@ crates/plugins/tabline/
 | `pad_width` | `Int` (`1..=8`) | `3` | 文件名两侧对称留白列数（至少 3 列以完整容纳 ` × ` / ` ● `） |
 | `separator` | `String` | `""` | 相邻 tab 间可选分隔符（如 `│`），留空不显示 |
 | `show_modified_dot` | `Bool` | `true` | 未保存 buffer 在非 hover 状态下于右侧显示 `●` |
-| `tree_title` | `String` | `" Explorer"` | 左侧 `tree` 栏打开时在 tabline 上方对齐显示的标题 |
 
 ---
 
@@ -37,6 +36,6 @@ crates/plugins/tabline/
 - **居中零位移**：每个 tab 两侧固定预留 `pad_width` 列，右侧槽位在 `"   "` / `" ● "` / `" × "` 间切换，总列宽恒定，hover 显示或隐藏关闭按钮时文件名不会移动。
 - **真实显示宽度**：通过 `NvimApi::strdisplaywidth` / `strcharpart` 计算终端列宽，保证中文与图标场景下 hover 命中区间 `TabRange` 精确。
 - **轻量 `<MouseMove>`**：使用 `NvimApi::getmousepos` 与缓存的 `TabState.ranges` 匹配；仅当 `hovered_buf` 发生变化时才 `schedule` 触发 `redrawtabline`。
-- **单向依赖**：通过 `NvimApi::loaded_core_module("tree")` 动态查询 `tree.width()`，不直接依赖 `nvim_tree` crate。
+- **零插件耦合（`PanelSlot`）**：通过 `nvim_sdk::panel::slot_width(Left)` / `slot_title(Left)` 读取左侧面板宽度与标题，并通过 `panel::is_center_win` / `panel::find_center_win` 定位主编辑区，不直接依赖 `nvim_tree` crate。
 - **分隔符背景融合**：定义 `NvimCoreTabLineSep` 高亮组（继承 `TabLine.bg` + `Comment.fg`），并监听 `ColorScheme` 自动刷新。
 - **点击回调兼容**：`click` 与 `close` 使用 `(buf: i64, _rest: LuaVariadic<LuaValue>)` 签名，兼容 Neovim 传参格式。
