@@ -5,7 +5,11 @@ use std::{collections::HashSet, path::Path};
 use anyhow::Context;
 use mlua::prelude::*;
 use nvim_core_types::render::StyledLine;
-use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_sdk::{
+    nvim,
+    panel::{self, PanelEntry, PanelSlot},
+    plugin::Plugin,
+};
 use nvim_ui::{
     components::{Confirm, ConfirmOpts, Input, InputOpts, Toast},
     renderer::{PaneView, apply_pane_view},
@@ -472,9 +476,10 @@ fn activate_inner(lua: &Lua) -> LuaResult<()> {
     }
 
     let width = effective_width(lua);
+    let target = panel::find_center_win(lua)?;
     let api = nvim::api(lua)?;
-    if let Some(target) = api.find_editor_win(lua, Some(tree_win))? {
-        api.set_current_win(target)?;
+    if let Some(target_win) = target {
+        api.set_current_win(target_win)?;
     } else {
         api.cmd("rightbelow vsplit")?;
         if api.win_is_valid(tree_win)? {
@@ -552,7 +557,9 @@ fn close_inner(lua: &Lua) -> LuaResult<()> {
             let _ = api.win_close(win, true);
         }
     }
-    let _ = api.cmd("redrawtabline");
+    drop(api);
+    panel::unregister(lua, crate::PLUGIN_ID)?;
+    let _ = nvim::api(lua)?.cmd("redrawtabline");
     Ok(())
 }
 
@@ -720,7 +727,9 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
                     }
                     let api = nvim::api(lua)?;
                     let _ = api.del_augroup_by_id(augroup);
-                    api.schedule(lua.create_function(|lua, ()| {
+                    drop(api);
+                    panel::unregister(lua, crate::PLUGIN_ID)?;
+                    nvim::api(lua)?.schedule(lua.create_function(|lua, ()| {
                         let _ = nvim::api(lua)?.cmd("redrawtabline");
                         Ok(())
                     })?)?;
@@ -738,6 +747,17 @@ fn open_inner(lua: &Lua, root_arg: Option<String>) -> LuaResult<()> {
         st.win = Some(win);
         st.buf = Some(buf);
     }
+    let fixed_size = effective_width(lua);
+    panel::register(
+        lua,
+        PanelEntry {
+            slot: PanelSlot::Left,
+            id: crate::PLUGIN_ID,
+            win,
+            buf,
+            fixed_size,
+        },
+    )?;
 
     refresh_inner(lua)?;
     let _ = nvim::api(lua)?.cmd("redrawtabline");

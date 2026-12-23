@@ -1,7 +1,11 @@
 //! Multi-instance terminal UI supporting floating and bottom-split modes.
 
 use mlua::prelude::*;
-use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_sdk::{
+    nvim,
+    panel::{self, PanelEntry, PanelSlot},
+    plugin::Plugin,
+};
 use nvim_ui::{
     components::{Confirm, ConfirmOpts, Popup, PopupOpts, Toast, viewport_rect},
     layout::WinRect,
@@ -97,6 +101,8 @@ fn current_win_valid(lua: &Lua) -> LuaResult<Option<i64>> {
         let mut st = nvim::state_mut::<TermState>(lua)?;
         st.win = None;
         st.popup = None;
+        drop(st);
+        panel::unregister(lua, crate::PLUGIN_ID)?;
         Ok(None)
     }
 }
@@ -115,6 +121,8 @@ fn hide_inner(lua: &Lua) -> LuaResult<()> {
             let _ = api.win_close(w, true);
         }
     }
+    drop(api);
+    panel::unregister(lua, crate::PLUGIN_ID)?;
     Ok(())
 }
 
@@ -160,6 +168,17 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
                 api.win_set_buf(existing, instance.buf)?;
                 api.set_current_win(existing)?;
                 drop(api);
+                let h = bottom_height(lua);
+                panel::register(
+                    lua,
+                    PanelEntry {
+                        slot: PanelSlot::Bottom,
+                        id: crate::PLUGIN_ID,
+                        win: existing,
+                        buf: instance.buf,
+                        fixed_size: h,
+                    },
+                )?;
                 set_bottom_winbar(lua, existing, instance)?;
                 enter_terminal_insert(lua)?;
                 return Ok(existing);
@@ -180,9 +199,10 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
             (popup.win, Some(popup))
         }
         TermMode::Bottom => {
+            let editor_win = panel::find_center_win(lua)?;
             let api = nvim::api(lua)?;
-            if let Some(editor_win) = api.find_editor_win(lua, None)? {
-                api.set_current_win(editor_win)?;
+            if let Some(w) = editor_win {
+                api.set_current_win(w)?;
             } else {
                 api.cmd("rightbelow vsplit")?;
             }
@@ -193,6 +213,16 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
             let _ = api.cmd(&format!("resize {h}"));
             configure_term_win(lua, w)?;
             drop(api);
+            panel::register(
+                lua,
+                PanelEntry {
+                    slot: PanelSlot::Bottom,
+                    id: crate::PLUGIN_ID,
+                    win: w,
+                    buf: instance.buf,
+                    fixed_size: h,
+                },
+            )?;
             set_bottom_winbar(lua, w, instance)?;
             (w, None)
         }
