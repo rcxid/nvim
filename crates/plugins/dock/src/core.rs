@@ -185,7 +185,27 @@ pub struct DockRenderData {
     pub warnings: i64,
     pub filetype: String,
     pub cursor_text: String,
+    pub memory_text: String,
     pub active_actions: Vec<String>,
+}
+
+const KIB: f64 = 1024.0;
+const MIB: f64 = 1024.0 * KIB;
+const GIB: f64 = 1024.0 * MIB;
+
+/// Format a byte count (e.g. `lua.used_memory()`) for compact statusline display.
+pub fn format_memory(bytes: usize) -> String {
+    // safe: display-only formatting of Lua VM memory usage.
+    let bytes = bytes as f64;
+    if bytes >= GIB {
+        format!("{:.2} GiB", bytes / GIB)
+    } else if bytes >= MIB {
+        format!("{:.2} MiB", bytes / MIB)
+    } else if bytes >= KIB {
+        format!("{:.2} KiB", bytes / KIB)
+    } else {
+        format!("{:.0} B", bytes)
+    }
 }
 
 fn render_action(spec: &DockItemSpec, nerd_font: bool, is_active: bool) -> String {
@@ -240,6 +260,14 @@ fn render_info_item(spec: &DockItemSpec, data: &DockRenderData, cfg: &DockLayout
             }
         }
         "cursor" => escape_statusline(&data.cursor_text),
+        "memory" => {
+            if data.memory_text.is_empty() {
+                String::new()
+            } else {
+                let prefix = if cfg.nerd_font { "󰍛" } else { spec.text };
+                format!("{prefix} {}", escape_statusline(&data.memory_text))
+            }
+        }
         _ => String::new(),
     }
 }
@@ -317,6 +345,7 @@ mod tests {
             DockItemSpec::info("diagnostics", "", "diagnostics"),
             DockItemSpec::info("filetype", "", "filetype"),
             DockItemSpec::info("cursor", "", "cursor"),
+            DockItemSpec::info("memory", "󰍛", "MEM"),
         ]
     }
 
@@ -324,7 +353,12 @@ mod tests {
         DockLayoutConfig {
             left_items: vec!["tree".into()],
             info_left_items: vec!["branch".into(), "file".into(), "diagnostics".into()],
-            info_right_items: vec!["mode".into(), "cursor".into(), "filetype".into()],
+            info_right_items: vec![
+                "mode".into(),
+                "cursor".into(),
+                "filetype".into(),
+                "memory".into(),
+            ],
             right_items: vec!["terminal".into()],
             nerd_font: true,
             separator: " ".into(),
@@ -363,6 +397,7 @@ mod tests {
             warnings: 0,
             filetype: "rust".into(),
             cursor_text: "10:2 50%".into(),
+            memory_text: "1.25 MiB".into(),
             active_actions: vec!["tree".into()],
         };
         let out = compose_dock(&test_registry(), &data, &cfg);
@@ -375,6 +410,7 @@ mod tests {
         assert!(out.contains("NvimCoreDockModeNormal"));
         assert!(out.contains("10:2 50%%"));
         assert!(out.contains("rust"));
+        assert!(out.contains("1.25 MiB"));
         assert!(!out.contains("does_not_exist"));
     }
 
@@ -393,12 +429,21 @@ mod tests {
             warnings: 0,
             filetype: String::new(),
             cursor_text: "1:1 100%".into(),
+            memory_text: "512.00 KiB".into(),
             active_actions: Vec::new(),
         };
         let out = compose_dock(&test_registry(), &data, &cfg);
         assert!(out.contains("[Tree]"));
+        assert!(out.contains("MEM 512.00 KiB"));
         assert!(!out.contains("click_terminal"));
         assert!(out.contains("NvimCoreDockModeInsert"));
+    }
+
+    #[test]
+    fn format_memory_formats_units() {
+        assert_eq!(format_memory(512), "512 B");
+        assert_eq!(format_memory(1536), "1.50 KiB");
+        assert_eq!(format_memory(2 * 1024 * 1024), "2.00 MiB");
     }
 
     #[test]

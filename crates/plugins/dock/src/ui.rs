@@ -11,7 +11,7 @@ use nvim_sdk::{
 use crate::{
     DockPlugin,
     config::keys,
-    core::{DockLayoutConfig, DockRenderData, compose_dock},
+    core::{DockLayoutConfig, DockRenderData, compose_dock, format_memory},
 };
 
 #[derive(Default)]
@@ -289,6 +289,7 @@ fn render_inner(lua: &Lua) -> LuaResult<String> {
     };
     let branch = nvim::state_ref::<DockState>(lua)?.cached_branch.clone();
     let cursor_text = get_cursor_text(lua, target.win, target.buf);
+    let memory_text = format_memory(lua.used_memory());
     let active_actions = collect_active_actions(lua);
 
     let data = DockRenderData {
@@ -300,6 +301,7 @@ fn render_inner(lua: &Lua) -> LuaResult<String> {
         warnings: diag.warnings,
         filetype,
         cursor_text,
+        memory_text,
         active_actions,
     };
     let registry = nvim_sdk::dock::items(lua)?;

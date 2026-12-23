@@ -49,10 +49,10 @@ pub fn plugin_spec() -> PluginSpec {
                 key: keys::INFO_RIGHT_ITEMS.key.into(),
                 label: "Info right items".into(),
                 description:
-                    "Info items on the right side of the center zone (mode, cursor, filetype)."
+                    "Info items on the right side of the center zone (mode, cursor, filetype, memory)."
                         .into(),
                 kind: SettingKind::StringList,
-                default: str_list(&["mode", "cursor", "filetype"]),
+                default: str_list(&["mode", "cursor", "filetype", "memory"]),
             },
             SettingItem {
                 key: keys::RIGHT_ITEMS.key.into(),

@@ -30,6 +30,7 @@ impl Plugin for DockPlugin {
             DockItemSpec::info("diagnostics", "", "diagnostics"),
             DockItemSpec::info("filetype", "", "filetype"),
             DockItemSpec::info("cursor", "", "cursor"),
+            DockItemSpec::info("memory", "󰍛", "MEM"),
         ]
     }
 }
