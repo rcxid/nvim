@@ -10,7 +10,10 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::nvim;
 
 use crate::{
-    components::popup::{Popup, PopupOpts, hide_cursor, restore_cursor, viewport_rect},
+    components::{
+        Toast,
+        popup::{Popup, PopupOpts, hide_cursor, restore_cursor, viewport_rect},
+    },
     layout::WinRect,
     renderer::PaneView,
 };
@@ -91,6 +94,19 @@ fn eval_hints(on_check: &Option<LuaFunction>, chord: &str) -> Vec<CaptureHint> {
         hints.push(CaptureHint { text, hl });
     }
     hints
+}
+
+fn blocking_conflict_message(hints: &[CaptureHint]) -> Option<String> {
+    let errors: Vec<&str> = hints
+        .iter()
+        .filter(|h| h.hl == "DiagnosticError")
+        .map(|h| h.text.as_str())
+        .collect();
+    if errors.is_empty() {
+        None
+    } else {
+        Some(errors.join("\n"))
+    }
 }
 
 /// Handle to an open [`KeymapCapture`] floating dialog.
@@ -247,6 +263,11 @@ fn start_capture(
                 "<CR>" => {
                     let chord = captured.join("");
                     if !chord.is_empty() {
+                        let hints = eval_hints(&on_check, &chord);
+                        if let Some(msg) = blocking_conflict_message(&hints) {
+                            let _ = Toast::error(lua, &format!("Keymap conflict: {chord}\n{msg}"));
+                            continue;
+                        }
                         let mut list = bindings.borrow_mut();
                         match target {
                             CaptureTarget::Add => {
@@ -471,12 +492,23 @@ impl KeymapCapture {
         {
             let close_fn = close_only.clone();
             let bindings_c = Rc::clone(&bindings);
+            let on_check_c = on_check.clone();
             popup.bind_keymap(
                 lua,
                 "n",
                 "<CR>",
                 lua.create_function(move |lua, ()| {
                     let result = bindings_c.borrow().clone();
+                    for chord in &result {
+                        let hints = eval_hints(&on_check_c, chord);
+                        if let Some(msg) = blocking_conflict_message(&hints) {
+                            let _ = Toast::error(
+                                lua,
+                                &format!("Cannot save, keymap conflict: {chord}\n{msg}"),
+                            );
+                            return Ok(());
+                        }
+                    }
                     close_fn.call::<()>(())?;
                     let seq = lua.create_sequence_from(result)?;
                     on_confirm.call::<()>(seq)
@@ -521,5 +553,29 @@ mod tests {
             .with_current(vec!["<C-/>".to_string(), "<C-_>".to_string()]);
         assert_eq!(opts.title, "comment.toggle_line");
         assert_eq!(opts.current, vec!["<C-/>", "<C-_>"]);
+    }
+
+    #[test]
+    fn blocking_conflict_message_only_triggers_on_error_hints() {
+        let warn_only = vec![CaptureHint {
+            text: "built-in".to_string(),
+            hl: "DiagnosticWarn",
+        }];
+        assert_eq!(blocking_conflict_message(&warn_only), None);
+
+        let with_err = vec![
+            CaptureHint {
+                text: "warn".to_string(),
+                hl: "DiagnosticWarn",
+            },
+            CaptureHint {
+                text: "conflict with tree.toggle".to_string(),
+                hl: "DiagnosticError",
+            },
+        ];
+        assert_eq!(
+            blocking_conflict_message(&with_err).as_deref(),
+            Some("conflict with tree.toggle")
+        );
     }
 }
