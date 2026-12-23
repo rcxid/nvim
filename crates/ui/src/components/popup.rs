@@ -96,13 +96,10 @@ pub fn viewport_rect(lua: &Lua) -> LuaResult<WinRect> {
 pub fn hide_cursor(lua: &Lua) -> LuaResult<Option<String>> {
     let api = nvim::api(lua)?;
     let prev = api.get_global_str(lua, "guicursor").ok();
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let api_tbl: LuaTable = vim.get("api")?;
-    let set_hl: LuaFunction = api_tbl.get("nvim_set_hl")?;
     let hl_opts = lua.create_table_with_capacity(0, 2)?;
     hl_opts.set("blend", 100)?;
     hl_opts.set("nocombine", true)?;
-    let _ = set_hl.call::<()>((0, "NvimCoreHiddenCursor", hl_opts));
+    let _ = api.set_hl(0, "NvimCoreHiddenCursor", &hl_opts);
     let _ = api.set_global_option(lua, "guicursor", "a:block-NvimCoreHiddenCursor");
     Ok(prev)
 }

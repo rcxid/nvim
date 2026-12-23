@@ -113,12 +113,9 @@ fn root_name_inner(lua: &Lua) -> LuaResult<String> {
 }
 
 fn define_indent_hl(lua: &Lua) -> LuaResult<()> {
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let api_tbl: LuaTable = vim.get("api")?;
-    let set_hl: LuaFunction = api_tbl.get("nvim_set_hl")?;
     let spec = lua.create_table_with_capacity(0, 1)?;
     spec.set("fg", "#3b4048")?;
-    let _ = set_hl.call::<()>((0, "NvimCoreTreeIndentGuide", spec));
+    let _ = nvim::api(lua)?.set_hl(0, "NvimCoreTreeIndentGuide", &spec);
     Ok(())
 }
 
@@ -444,11 +441,9 @@ fn yank_path_inner(lua: &Lua) -> LuaResult<()> {
     let Some(node) = current_node(lua)? else {
         return Ok(());
     };
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let fn_tbl: LuaTable = vim.get("fn")?;
-    let setreg: LuaFunction = fn_tbl.get("setreg")?;
-    let _ = setreg.call::<()>(("+", node.path.as_str()));
-    let _ = setreg.call::<()>(("\"", node.path.as_str()));
+    let api = nvim::api(lua)?;
+    let _ = api.setreg("+", &node.path);
+    let _ = api.setreg("\"", &node.path);
     Toast::info(lua, &format!("Yanked {}", base_name(&node.path)))
 }
 

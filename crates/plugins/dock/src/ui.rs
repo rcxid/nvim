@@ -24,10 +24,7 @@ struct ResolvedTarget {
 }
 
 fn define_highlights(lua: &Lua) -> LuaResult<()> {
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let api_tbl: LuaTable = vim.get("api")?;
-    let set_hl: LuaFunction = api_tbl.get("nvim_set_hl")?;
-
+    let api = nvim::api(lua)?;
     let groups: &[(&str, &str, &str)] = &[
         ("NvimCoreDockModeNormal", "#1e1e2e", "#98c379"),
         ("NvimCoreDockModeInsert", "#1e1e2e", "#61afef"),
@@ -40,10 +37,12 @@ fn define_highlights(lua: &Lua) -> LuaResult<()> {
         spec.set("fg", *fg)?;
         spec.set("bg", *bg)?;
         spec.set("bold", true)?;
-        let _ = set_hl.call::<()>((0, *name, spec));
+        let _ = api.set_hl(0, name, &spec);
     }
 
     // Match the StatusLine background so zone dividers blend seamlessly without a dark gap.
+    let vim: LuaTable = lua.globals().get("vim")?;
+    let api_tbl: LuaTable = vim.get("api")?;
     let get_hl: LuaFunction = api_tbl.get("nvim_get_hl")?;
     let sl_opts = lua.create_table_with_capacity(0, 2)?;
     sl_opts.set("name", "StatusLine")?;
@@ -61,7 +60,7 @@ fn define_highlights(lua: &Lua) -> LuaResult<()> {
     if let Ok(fg) = fg_hl.get::<i64>("fg") {
         div_spec.set("fg", fg)?;
     }
-    let _ = set_hl.call::<()>((0, "NvimCoreDockSeparator", div_spec));
+    let _ = api.set_hl(0, "NvimCoreDockSeparator", &div_spec);
 
     let active_spec = lua.create_table_with_capacity(0, 3)?;
     if let Ok(bg) = sl_hl.get::<i64>("bg") {
@@ -69,7 +68,7 @@ fn define_highlights(lua: &Lua) -> LuaResult<()> {
     }
     active_spec.set("fg", "#61afef")?;
     active_spec.set("bold", true)?;
-    let _ = set_hl.call::<()>((0, "NvimCoreDockActionActive", active_spec));
+    let _ = api.set_hl(0, "NvimCoreDockActionActive", &active_spec);
     Ok(())
 }
 

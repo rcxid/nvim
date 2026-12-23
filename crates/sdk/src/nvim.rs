@@ -83,6 +83,12 @@ pub struct NvimApi {
     fn_argc: LuaFunction,
     filetype_match: LuaFunction,
     fn_stdpath: LuaFunction,
+    fn_mode: LuaFunction,
+    fn_line: LuaFunction,
+    fn_setreg: LuaFunction,
+    set_hl: LuaFunction,
+    replace_termcodes: LuaFunction,
+    feedkeys: LuaFunction,
     notify: LuaFunction,
     ui_input: LuaFunction,
     ui_select: LuaFunction,
@@ -139,6 +145,12 @@ impl NvimApi {
             fn_argc: vfn.get("argc")?,
             filetype_match: filetype.get("match")?,
             fn_stdpath: vfn.get("stdpath")?,
+            fn_mode: vfn.get("mode")?,
+            fn_line: vfn.get("line")?,
+            fn_setreg: vfn.get("setreg")?,
+            set_hl: api.get("nvim_set_hl")?,
+            replace_termcodes: api.get("nvim_replace_termcodes")?,
+            feedkeys: api.get("nvim_feedkeys")?,
             notify: vim.get("notify")?,
             ui_input: ui.get("input")?,
             ui_select: ui.get("select")?,
@@ -406,6 +418,27 @@ impl NvimApi {
 
     pub fn stdpath(&self, what: &str) -> LuaResult<String> {
         self.fn_stdpath.call(what)
+    }
+
+    pub fn mode(&self) -> LuaResult<String> {
+        self.fn_mode.call(())
+    }
+
+    pub fn line(&self, expr: &str) -> LuaResult<i64> {
+        self.fn_line.call(expr)
+    }
+
+    pub fn setreg(&self, reg: &str, value: &str) -> LuaResult<()> {
+        self.fn_setreg.call((reg, value))
+    }
+
+    pub fn set_hl(&self, ns_id: i64, name: &str, spec: &LuaTable) -> LuaResult<()> {
+        self.set_hl.call((ns_id, name, spec))
+    }
+
+    pub fn feedkeys(&self, keys: &str, mode: &str, escape_ks: bool) -> LuaResult<()> {
+        let termcodes: LuaString = self.replace_termcodes.call((keys, true, false, true))?;
+        self.feedkeys.call((termcodes, mode, escape_ks))
     }
 
     pub fn notify_info(&self, msg: &str) -> LuaResult<()> {

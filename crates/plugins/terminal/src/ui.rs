@@ -209,19 +209,11 @@ fn open_win_for_instance(lua: &Lua, instance: &TermInstance, mode: TermMode) -> 
 }
 
 fn fn_line(lua: &Lua, expr: &str) -> LuaResult<i64> {
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let fn_tbl: LuaTable = vim.get("fn")?;
-    let line_fn: LuaFunction = fn_tbl.get("line")?;
-    line_fn.call::<i64>(expr)
+    nvim::api(lua)?.line(expr)
 }
 
 fn feed_noremap(lua: &Lua, keys: &str) -> LuaResult<()> {
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let api_tbl: LuaTable = vim.get("api")?;
-    let replace: LuaFunction = api_tbl.get("nvim_replace_termcodes")?;
-    let feedkeys: LuaFunction = api_tbl.get("nvim_feedkeys")?;
-    let termcodes: LuaString = replace.call((keys, true, false, true))?;
-    feedkeys.call::<()>((termcodes, "n", false))
+    nvim::api(lua)?.feedkeys(keys, "n", false)
 }
 
 fn bind_term_keymaps(lua: &Lua, buf: i64) -> LuaResult<()> {

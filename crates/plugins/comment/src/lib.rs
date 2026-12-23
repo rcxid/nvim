@@ -35,26 +35,23 @@ fn toggle_range_inner(lua: &Lua, line1: i64, line2: i64) -> LuaResult<()> {
 
 pub struct CommentPlugin;
 
+fn toggle_visual_selection_inner(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let mut start_line = api.buf_get_mark(0, "<")?.row;
+    let mut end_line = api.buf_get_mark(0, ">")?.row;
+    if start_line > end_line {
+        std::mem::swap(&mut start_line, &mut end_line);
+    }
+    toggle_range_inner(lua, start_line, end_line)
+}
+
 fn toggle_line_action(lua: &Lua) -> LuaResult<()> {
-    let vim: LuaTable = lua.globals().get("vim")?;
-    let fn_tbl: LuaTable = vim.get("fn")?;
-    let mode_fn: LuaFunction = fn_tbl.get("mode")?;
-    let mode: String = mode_fn.call(())?;
-    if matches!(mode.as_str(), "v" | "V" | "\x16") {
-        let api_tbl: LuaTable = vim.get("api")?;
-        let replace: LuaFunction = api_tbl.get("nvim_replace_termcodes")?;
-        let feedkeys: LuaFunction = api_tbl.get("nvim_feedkeys")?;
-        let esc: LuaString = replace.call(("<Esc>", true, false, true))?;
-        feedkeys.call::<()>((esc, "nx", false))?;
-        let api = nvim::api(lua)?;
-        let mut start_line = api.buf_get_mark(0, "<")?.row;
-        let mut end_line = api.buf_get_mark(0, ">")?.row;
-        if start_line > end_line {
-            std::mem::swap(&mut start_line, &mut end_line);
-        }
-        toggle_range_inner(lua, start_line, end_line)
+    let api = nvim::api(lua)?;
+    if matches!(api.mode()?.as_str(), "v" | "V" | "\x16") {
+        api.feedkeys("<Esc>", "nx", false)?;
+        toggle_visual_selection_inner(lua)
     } else {
-        let line = nvim::api(lua)?.win_get_cursor(0)?.row;
+        let line = api.win_get_cursor(0)?.row;
         toggle_range_inner(lua, line, line)
     }
 }
@@ -93,15 +90,7 @@ impl Plugin for CommentPlugin {
         )?;
         tbl.set(
             "toggle_visual_selection",
-            lua.create_function(|lua, ()| {
-                let api = nvim::api(lua)?;
-                let mut start_line = api.buf_get_mark(0, "<")?.row;
-                let mut end_line = api.buf_get_mark(0, ">")?.row;
-                if start_line > end_line {
-                    std::mem::swap(&mut start_line, &mut end_line);
-                }
-                toggle_range_inner(lua, start_line, end_line)
-            })?,
+            lua.create_function(|lua, ()| toggle_visual_selection_inner(lua))?,
         )?;
         Ok(tbl)
     }
