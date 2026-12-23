@@ -557,11 +557,11 @@ impl NvimApi {
         self.fn_prompt_setprompt.call((buf, prompt))
     }
 
-    pub fn getcharstr(&self) -> LuaResult<String> {
+    pub fn getcharstr(&self) -> LuaResult<LuaString> {
         self.fn_getcharstr.call(())
     }
 
-    pub fn keytrans(&self, raw: &str) -> LuaResult<String> {
+    pub fn keytrans(&self, raw: &LuaString) -> LuaResult<String> {
         self.fn_keytrans.call(raw)
     }
 
