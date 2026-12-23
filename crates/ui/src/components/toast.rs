@@ -72,7 +72,7 @@ impl Default for ToastOpts {
             position: ToastPosition::TopRight,
             title: None,
             timeout_ms: 3000,
-            max_width: 52,
+            max_width: 38,
         }
     }
 }
@@ -229,22 +229,13 @@ impl Toast {
         let vp = viewport_rect(lua)?;
         let (screen_w, screen_h) = (vp.width, vp.height);
 
-        let max_w = opts.max_width.min((screen_w - 6).max(16));
-        let content_limit = usize::try_from((max_w - 2).max(12)).unwrap_or(40);
+        let width = opts.max_width.min((screen_w - 6).max(16)).max(16);
+        let content_limit = usize::try_from((width - 2).max(12)).unwrap_or(40);
         let wrapped = wrap_message(message, content_limit);
         let title = opts
             .title
             .unwrap_or_else(|| opts.level.default_title().to_string());
 
-        let max_line_chars = wrapped
-            .iter()
-            .map(|s| s.chars().count())
-            .max()
-            .unwrap_or(0)
-            .max(title.chars().count());
-        let width_usize = (max_line_chars + 2).min(usize::try_from(max_w).unwrap_or(52));
-        // safe: clamped to `<= max_w <= screen_w`.
-        let width = (width_usize as i64).max(16);
         let max_h = (screen_h / 2).max(1);
         // safe: capped to `max_h <= screen_h / 2`.
         let height = (wrapped.len() as i64).clamp(1, max_h);
