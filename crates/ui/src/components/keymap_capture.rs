@@ -24,6 +24,7 @@ pub struct KeymapCaptureOpts {
     pub title: String,
     pub current: Vec<String>,
     pub namespace: &'static str,
+    pub on_check: Option<LuaFunction>,
 }
 
 impl Default for KeymapCaptureOpts {
@@ -32,6 +33,7 @@ impl Default for KeymapCaptureOpts {
             title: "Capture Keymap".to_string(),
             current: Vec::new(),
             namespace: "nvim_core_keymap_capture",
+            on_check: None,
         }
     }
 }
@@ -46,6 +48,49 @@ impl KeymapCaptureOpts {
         self.current = current;
         self
     }
+
+    /// Optional callback invoked on every captured key chord to display live conflict hints.
+    /// Expected return value: Lua sequence of `{ text = string, hl = string }` tables.
+    pub fn with_on_check(mut self, on_check: LuaFunction) -> Self {
+        self.on_check = Some(on_check);
+        self
+    }
+}
+
+struct CaptureHint {
+    text: String,
+    hl: &'static str,
+}
+
+fn map_hint_hl(hl: Option<&str>) -> &'static str {
+    match hl {
+        Some("DiagnosticError") => "DiagnosticError",
+        Some("DiagnosticInfo") => "DiagnosticInfo",
+        Some("Comment") => "Comment",
+        _ => "DiagnosticWarn",
+    }
+}
+
+fn eval_hints(on_check: &Option<LuaFunction>, chord: &str) -> Vec<CaptureHint> {
+    if chord.is_empty() {
+        return Vec::new();
+    }
+    let Some(cb) = on_check else {
+        return Vec::new();
+    };
+    let Ok(tbl) = cb.call::<LuaTable>(chord.to_string()) else {
+        return Vec::new();
+    };
+    let mut hints = Vec::new();
+    for row in tbl.sequence_values::<LuaTable>().flatten() {
+        let Ok(text) = row.get::<String>("text") else {
+            continue;
+        };
+        let hl_raw = row.get::<Option<String>>("hl").ok().flatten();
+        let hl = map_hint_hl(hl_raw.as_deref());
+        hints.push(CaptureHint { text, hl });
+    }
+    hints
 }
 
 /// Handle to an open [`KeymapCapture`] floating dialog.
@@ -128,19 +173,23 @@ fn render_capture(
     title: &str,
     target_desc: &str,
     captured: &[String],
+    hints: &[CaptureHint],
 ) -> LuaResult<()> {
     let cap_line = if captured.is_empty() {
         StyledLine::plain("  Captured: ").push_styled("(press any key...)", "Comment")
     } else {
         StyledLine::plain("  Captured: ").push_styled(format!(" {} ", captured.join("")), "Search")
     };
-    let lines = vec![
-        StyledLine::plain("  Target:   ").push_styled(target_desc.to_string(), "Title"),
-        cap_line,
-        StyledLine::empty(),
-        StyledLine::styled(CAPTURE_FOOTER, "Comment"),
-    ];
-    let rect = compute_rect(lua, title, 2)?;
+    let mut lines = Vec::with_capacity(4 + hints.len());
+    lines.push(StyledLine::plain("  Target:   ").push_styled(target_desc.to_string(), "Title"));
+    lines.push(cap_line);
+    for hint in hints {
+        lines.push(StyledLine::styled(format!("  {}", hint.text), hint.hl));
+    }
+    let body_lines = 2 + hints.len();
+    lines.push(StyledLine::empty());
+    lines.push(StyledLine::styled(CAPTURE_FOOTER, "Comment"));
+    let rect = compute_rect(lua, title, body_lines)?;
     popup.set_rect(lua, rect)?;
     let view = PaneView::from_lines(lines).with_cursor_row(1);
     popup.set_view(lua, &view)
@@ -160,6 +209,7 @@ fn start_capture(
     cursor: Rc<Cell<usize>>,
     closed: Rc<Cell<bool>>,
     capturing: Rc<Cell<bool>>,
+    on_check: Option<LuaFunction>,
     target: CaptureTarget,
 ) -> LuaResult<()> {
     if closed.get() || capturing.replace(true) {
@@ -176,7 +226,7 @@ fn start_capture(
             format!("Replace #{}: {old}", idx + 1)
         }
     };
-    render_capture(lua, &popup, &title, &target_desc, &[])?;
+    render_capture(lua, &popup, &title, &target_desc, &[], &[])?;
 
     let step = lua.create_function(move |lua, ()| {
         let mut captured: Vec<String> = Vec::new();
@@ -220,12 +270,13 @@ fn start_capture(
                 }
                 "<BS>" | "<Del>" => {
                     captured.clear();
-                    render_capture(lua, &popup, &title, &target_desc, &captured)?;
+                    render_capture(lua, &popup, &title, &target_desc, &captured, &[])?;
                 }
                 "" => continue,
                 other => {
                     captured.push(other.to_string());
-                    render_capture(lua, &popup, &title, &target_desc, &captured)?;
+                    let hints = eval_hints(&on_check, &captured.join(""));
+                    render_capture(lua, &popup, &title, &target_desc, &captured, &hints)?;
                 }
             }
         }
@@ -252,6 +303,7 @@ impl KeymapCapture {
         let popup = Popup::open(lua, rect, popup_opts)?;
 
         let title = opts.title;
+        let on_check = opts.on_check;
         let bindings = Rc::new(RefCell::new(opts.current));
         let cursor = Rc::new(Cell::new(0usize));
         let closed = Rc::new(Cell::new(false));
@@ -317,6 +369,7 @@ impl KeymapCapture {
             let cursor_c = Rc::clone(&cursor);
             let closed_c = Rc::clone(&closed);
             let capturing_c = Rc::clone(&capturing);
+            let on_check_c = on_check.clone();
             popup.bind_keymap(
                 lua,
                 "n",
@@ -330,6 +383,7 @@ impl KeymapCapture {
                         Rc::clone(&cursor_c),
                         Rc::clone(&closed_c),
                         Rc::clone(&capturing_c),
+                        on_check_c.clone(),
                         CaptureTarget::Add,
                     )
                 })?,
@@ -343,6 +397,7 @@ impl KeymapCapture {
             let cursor_c = Rc::clone(&cursor);
             let closed_c = Rc::clone(&closed);
             let capturing_c = Rc::clone(&capturing);
+            let on_check_c = on_check.clone();
             popup.bind_keymap(
                 lua,
                 "n",
@@ -362,6 +417,7 @@ impl KeymapCapture {
                         Rc::clone(&cursor_c),
                         Rc::clone(&closed_c),
                         Rc::clone(&capturing_c),
+                        on_check_c.clone(),
                         target,
                     )
                 })?,

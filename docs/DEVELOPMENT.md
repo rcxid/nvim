@@ -119,9 +119,16 @@
 
 ### 7.3 快捷键（Keymap）解耦与冲突检测
 
-- Lua 侧插件只注册**语义化动作回调**（如 `"comment.toggle_line" -> handler`），不再在 `keymaps.lua` 中硬编码绑定。
-- Rust 侧在 `PluginSpec` 中声明默认键位与 `modes`。
-- `setting` 插件统一负责启动时与变更时的 `vim.keymap.del` / `vim.keymap.set`，并可免费提供同 `mode` 下的**键位冲突检测**。
+- Rust 侧插件通过 `Plugin::actions()` 自注册语义化动作回调（如 `"comment.toggle_line" -> fn(&Lua)`），并通过 `PluginSpec` 声明默认键位与 `modes`。
+- `nvim_sdk::settings` 统一负责启动时与变更时的 `vim.keymap.del` / `vim.keymap.set`，并提供四层冲突检测（区分 `Error` 与 `Warn`）：
+  1. **键位归一化**：先展开 `<leader>` / `<localleader>`，再经 `nvim_replace_termcodes` + `keytrans` 转为规范键序列比较（例如 `<C-s>` 与 `<c-s>`、`<leader>e` 与 `" e"` 视为同一键）。
+  2. **插件内冲突（`Error` / `Plugin`）**：不同 `action_id` 在同一 `mode` 下绑定了相同的规范键位。
+  3. **外部与默认映射冲突（`Warn` / `External`）**：通过 `nvim_get_keymap(mode)` 读取已注册的全局映射，排除 `nvim_core` 自身绑定的 `bound_keymaps` 后，检测是否覆盖用户自定义映射或 Neovim 默认 Lua 映射（如 `grn` / `gra` / `gcc` / `gc`）。
+  4. **前缀重叠（`Warn` / `Prefix`）与内置高频键位（`Warn` / `BuiltIn`）**：同一 `mode` 下存在前缀关系（如 `<leader>f` 与 `<leader>ff`）会提示 `timeoutlen` 延迟；命中常见 C 内置高频键位（如 `j`/`k`/`d`/`y`/`<C-w>`/`<C-r>` 等）仅给出警告，不阻止保存。
+- **Settings UI 与 `KeymapCapture` 实时提示**：
+  - 左侧列表按严重等级着色（`Error` 使用 `DiagnosticError`，`Warn` 使用 `DiagnosticWarn`）。
+  - 右侧详情按来源标注 `plugin` / `external` / `built-in` / `prefix`。
+  - `KeymapCapture` 通过可选回调 `on_check` 在捕获按键时实时显示冲突提示（`crates/ui` 不耦合 `settings`）。
 
 ### 7.4 配置文件路径与格式
 

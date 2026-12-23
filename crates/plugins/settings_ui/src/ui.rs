@@ -229,15 +229,29 @@ fn render_right(lua: &Lua) -> LuaResult<()> {
             if matches!(item.kind, SettingKind::Keymap { .. }) {
                 let conflicts: Vec<nvim_sdk::settings::ConflictEntry> = detect_conflicts(lua)?
                     .into_iter()
-                    .filter(|c| c.actions.iter().any(|a| a == &action_id))
+                    .filter(|c| {
+                        c.actions
+                            .iter()
+                            .any(|a| a == &action_id || a.starts_with(&format!("{action_id} (")))
+                    })
                     .collect();
                 if !conflicts.is_empty() {
                     add_line(String::new(), None);
                     add_line("Conflicts:".into(), Some("DiagnosticError"));
                     for c in conflicts {
+                        let hl = match c.severity {
+                            nvim_sdk::settings::ConflictSeverity::Error => "DiagnosticError",
+                            nvim_sdk::settings::ConflictSeverity::Warn => "DiagnosticWarn",
+                        };
                         add_line(
-                            format!("  [{}] {} -> {}", c.mode, c.lhs, c.actions.join(", ")),
-                            Some("DiagnosticError"),
+                            format!(
+                                "  [{}] {} -> {} ({})",
+                                c.mode,
+                                c.lhs,
+                                c.actions.join(", "),
+                                c.kind.as_str()
+                            ),
+                            Some(hl),
                         );
                     }
                 }
@@ -284,17 +298,32 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
             let modified = value != item.default;
             let val_str = format_value(&value, &item.kind);
             let action_id = format!("{}.{}", spec.id, item.key);
-            let has_conflict = matches!(item.kind, SettingKind::Keymap { .. })
-                && conflicts
-                    .iter()
-                    .any(|c| c.actions.iter().any(|a| a == &action_id));
-
-            let val_group = if has_conflict {
-                "DiagnosticError"
-            } else if modified {
-                "DiagnosticWarn"
+            let conflict_level = if matches!(item.kind, SettingKind::Keymap { .. }) {
+                let mut level: Option<nvim_sdk::settings::ConflictSeverity> = None;
+                for c in &conflicts {
+                    let hit = c
+                        .actions
+                        .iter()
+                        .any(|a| a == &action_id || a.starts_with(&format!("{action_id} (")));
+                    if hit {
+                        level = match level {
+                            Some(nvim_sdk::settings::ConflictSeverity::Error) => {
+                                Some(nvim_sdk::settings::ConflictSeverity::Error)
+                            }
+                            _ => Some(c.severity),
+                        };
+                    }
+                }
+                level
             } else {
-                "String"
+                None
+            };
+
+            let val_group = match conflict_level {
+                Some(nvim_sdk::settings::ConflictSeverity::Error) => "DiagnosticError",
+                Some(nvim_sdk::settings::ConflictSeverity::Warn) => "DiagnosticWarn",
+                None if modified => "DiagnosticWarn",
+                None => "String",
             };
             let marker = if modified {
                 Span::styled("*", "DiagnosticWarn")
@@ -405,12 +434,41 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
             )?;
             Ok(())
         }
-        SettingKind::Keymap { .. } => {
+        SettingKind::Keymap { modes } => {
             let cur_keys = match current {
                 SettingValue::StringList(list) => list,
                 SettingValue::String(s) if !s.is_empty() => vec![s],
                 _ => Vec::new(),
             };
+            let check_action_id = full_id.clone();
+            let on_check = lua.create_function(move |lua, chord: String| {
+                let hits = nvim_sdk::settings::check_keymap_conflicts(
+                    lua,
+                    &check_action_id,
+                    &modes,
+                    &chord,
+                );
+                let out = lua.create_table_with_capacity(hits.len(), 0)?;
+                for (idx, c) in hits.into_iter().enumerate() {
+                    let hl = match c.severity {
+                        nvim_sdk::settings::ConflictSeverity::Error => "DiagnosticError",
+                        nvim_sdk::settings::ConflictSeverity::Warn => "DiagnosticWarn",
+                    };
+                    let row = lua.create_table_with_capacity(0, 2)?;
+                    row.set(
+                        "text",
+                        format!(
+                            "⚠ [{}] {} ({})",
+                            c.mode,
+                            c.actions.join(", "),
+                            c.kind.as_str()
+                        ),
+                    )?;
+                    row.set("hl", hl)?;
+                    out.set(idx + 1, row)?;
+                }
+                Ok(out)
+            })?;
             let cb = lua.create_function(move |lua, keys: Vec<String>| {
                 setting_set(lua, &plugin_id, &key, &SettingValue::StringList(keys))?;
                 render_left(lua, true)
@@ -419,7 +477,8 @@ fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
                 lua,
                 KeymapCaptureOpts::default()
                     .with_title(full_id)
-                    .with_current(cur_keys),
+                    .with_current(cur_keys)
+                    .with_on_check(on_check),
                 cb,
             )?;
             Ok(())

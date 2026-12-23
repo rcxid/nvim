@@ -93,6 +93,8 @@ pub struct NvimApi {
     cmd: LuaTable,
     keymap_set: LuaFunction,
     keymap_del: LuaFunction,
+    get_keymap: LuaFunction,
+    vim_g: LuaTable,
     fn_getcwd: LuaFunction,
     fn_fnamemodify: LuaFunction,
     fn_fnameescape: LuaFunction,
@@ -177,6 +179,8 @@ impl NvimApi {
             cmd: vim.get("cmd")?,
             keymap_set: keymap.get("set")?,
             keymap_del: keymap.get("del")?,
+            get_keymap: api.get("nvim_get_keymap")?,
+            vim_g: vim.get("g")?,
             fn_getcwd: vfn.get("getcwd")?,
             fn_fnamemodify: vfn.get("fnamemodify")?,
             fn_fnameescape: vfn.get("fnameescape")?,
@@ -561,6 +565,29 @@ impl NvimApi {
         self.fn_keytrans.call(raw)
     }
 
+    pub fn get_keymap(&self, mode: &str) -> LuaResult<Vec<LuaTable>> {
+        self.get_keymap.call(mode)
+    }
+
+    /// Normalize a keymap `lhs` by expanding `<leader>` / `<localleader>` and canonicalizing
+    /// termcodes via `nvim_replace_termcodes` + `keytrans`.
+    pub fn normalize_lhs(&self, lhs: &str) -> LuaResult<String> {
+        let leader: String = self
+            .vim_g
+            .get::<Option<String>>("mapleader")?
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "\\".to_string());
+        let localleader: String = self
+            .vim_g
+            .get::<Option<String>>("maplocalleader")?
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "\\".to_string());
+
+        let expanded = expand_leaders(lhs, &leader, &localleader);
+        let termcodes: LuaString = self.replace_termcodes.call((expanded, true, true, true))?;
+        self.fn_keytrans.call(termcodes)
+    }
+
     pub fn diagnostic_counts(&self, buf: i64) -> LuaResult<DiagCounts> {
         let counts: LuaTable = self.diagnostic_count.call(buf)?;
         Ok(DiagCounts {
@@ -675,4 +702,41 @@ pub fn api(lua: &Lua) -> LuaResult<Rc<NvimApi>> {
     let cloned = Rc::clone(&instance);
     lua.set_app_data(instance);
     Ok(cloned)
+}
+
+fn expand_leaders(lhs: &str, leader: &str, localleader: &str) -> String {
+    let mut out = String::with_capacity(lhs.len());
+    let mut rest = lhs;
+    while !rest.is_empty() {
+        if rest.len() >= 8 && rest.is_char_boundary(8) && rest[..8].eq_ignore_ascii_case("<leader>")
+        {
+            out.push_str(leader);
+            rest = &rest[8..];
+        } else if rest.len() >= 13
+            && rest.is_char_boundary(13)
+            && rest[..13].eq_ignore_ascii_case("<localleader>")
+        {
+            out.push_str(localleader);
+            rest = &rest[13..];
+        } else if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_leaders_replaces_case_insensitively() {
+        assert_eq!(expand_leaders("<leader>e", " ", "\\"), " e");
+        assert_eq!(expand_leaders("<Leader>sf", " ", "\\"), " sf");
+        assert_eq!(expand_leaders("<LocalLeader>r", " ", ","), ",r");
+        assert_eq!(expand_leaders("<C-/>", " ", "\\"), "<C-/>");
+    }
 }

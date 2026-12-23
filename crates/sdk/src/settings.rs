@@ -4,7 +4,11 @@
 //! directly with the `toml` crate (no JSON round-trip), detects keymap conflicts, and
 //! dynamically applies/removes keymaps.
 
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 use mlua::prelude::*;
 use nvim_core_types::settings::{
@@ -16,16 +20,53 @@ use crate::{
     plugin::{CommandSpec, Plugin},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ConflictSeverity {
+    Error,
+    Warn,
+}
+
+impl ConflictSeverity {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warn => "warn",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictKind {
+    Plugin,
+    External,
+    Prefix,
+    BuiltIn,
+}
+
+impl ConflictKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plugin => "plugin",
+            Self::External => "external",
+            Self::Prefix => "prefix",
+            Self::BuiltIn => "built-in",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ConflictEntry {
     pub mode: String,
     pub lhs: String,
+    pub severity: ConflictSeverity,
+    pub kind: ConflictKind,
     pub actions: Vec<String>,
 }
 
 struct BoundKeymap {
     mode: String,
     lhs: String,
+    norm_lhs: String,
 }
 
 /// A Rust action handler bound to a fully-qualified `"{plugin_id}.{key}"` action id.
@@ -363,8 +404,67 @@ impl<'a> PluginSettings<'a> {
     }
 }
 
-pub fn detect_conflicts_raw(lua: &Lua) -> Vec<ConflictEntry> {
-    let mut seen: HashMap<(String, String), Vec<String>> = HashMap::new();
+struct SchemaBinding {
+    mode: String,
+    lhs: String,
+    norm_lhs: String,
+    action_id: String,
+}
+
+struct ExternalBinding {
+    lhs: String,
+    desc: String,
+}
+
+fn normalize_for_compare(lua: &Lua, lhs: &str) -> String {
+    nvim::api(lua)
+        .and_then(|api| api.normalize_lhs(lhs))
+        .unwrap_or_else(|_| lhs.to_string())
+}
+
+fn is_key_prefix(short: &str, long: &str) -> bool {
+    !short.is_empty() && short.len() < long.len() && long.starts_with(short)
+}
+
+fn builtin_key_desc(mode: &str, norm_lhs: &str) -> Option<&'static str> {
+    match mode {
+        "n" => match norm_lhs {
+            "h" | "j" | "k" | "l" => Some("Built-in cursor motion"),
+            "w" | "b" | "e" | "gg" | "G" | "0" | "$" | "^" => Some("Built-in motion"),
+            "d" | "dd" | "c" | "cc" | "y" | "yy" | "p" | "P" | "x" => {
+                Some("Built-in edit/yank operator")
+            }
+            "u" | "<C-R>" | "." => Some("Built-in undo/redo/repeat"),
+            "i" | "I" | "a" | "A" | "o" | "O" => Some("Built-in enter insert mode"),
+            "v" | "V" | "<C-V>" => Some("Built-in enter visual mode"),
+            "/" | "?" | "n" | "N" | "*" | "#" => Some("Built-in search"),
+            ":" | "q" | "@" | "m" | "'" | "`" => Some("Built-in command/macro/mark"),
+            "<C-W>" => Some("Built-in window prefix"),
+            "<C-F>" | "<C-B>" | "<C-D>" | "<C-U>" | "<C-E>" | "<C-Y>" => Some("Built-in scrolling"),
+            "<C-O>" | "<C-I>" | "<C-]>" | "<C-T>" => Some("Built-in jump list/tag navigation"),
+            _ => None,
+        },
+        "x" => match norm_lhs {
+            "d" | "c" | "y" | "p" | "x" | "<" | ">" | "=" => Some("Built-in visual operator"),
+            "o" | "O" | "v" | "V" | "<C-V>" => Some("Built-in visual selection"),
+            _ => None,
+        },
+        "i" => match norm_lhs {
+            "<C-N>" | "<C-P>" => Some("Built-in insert completion"),
+            "<C-W>" | "<C-U>" | "<C-H>" => Some("Built-in insert delete"),
+            "<C-R>" | "<C-O>" => Some("Built-in insert register/normal-cmd"),
+            _ => None,
+        },
+        "t" => match norm_lhs {
+            "<C-\\><C-N>" => Some("Built-in exit terminal mode"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn collect_schema_bindings(lua: &Lua) -> Vec<SchemaBinding> {
+    let mut bindings = Vec::new();
     for spec in collect_schemas(lua) {
         for item in spec.settings {
             if let SettingKind::Keymap { modes } = item.kind {
@@ -373,22 +473,232 @@ pub fn detect_conflicts_raw(lua: &Lua) -> Vec<ConflictEntry> {
                 let lhs_list = normalize_lhs_list(&val);
                 for mode in modes {
                     for lhs in &lhs_list {
-                        seen.entry((mode.clone(), lhs.clone()))
-                            .or_default()
-                            .push(action_id.clone());
+                        let norm_lhs = normalize_for_compare(lua, lhs);
+                        bindings.push(SchemaBinding {
+                            mode: mode.clone(),
+                            lhs: lhs.clone(),
+                            norm_lhs,
+                            action_id: action_id.clone(),
+                        });
                     }
                 }
             }
         }
     }
+    bindings
+}
 
-    let mut conflicts: Vec<ConflictEntry> = seen
-        .into_iter()
-        .filter_map(|((mode, lhs), actions)| {
-            (actions.len() > 1).then_some(ConflictEntry { mode, lhs, actions })
+fn collect_external_keymaps(
+    lua: &Lua,
+    modes: &HashSet<String>,
+) -> HashMap<(String, String), ExternalBinding> {
+    let mut map = HashMap::new();
+    let Ok(api) = nvim::api(lua) else {
+        return map;
+    };
+    let own_keys: HashSet<(String, String)> = nvim::state_ref::<SettingsState>(lua)
+        .map(|st| {
+            st.bound_keymaps
+                .iter()
+                .map(|b| (b.mode.clone(), b.norm_lhs.clone()))
+                .collect()
         })
-        .collect();
-    conflicts.sort_by(|a, b| a.mode.cmp(&b.mode).then_with(|| a.lhs.cmp(&b.lhs)));
+        .unwrap_or_default();
+
+    for mode in modes {
+        let Ok(list) = api.get_keymap(mode) else {
+            continue;
+        };
+        for entry in list {
+            let Ok(lhs) = entry.get::<String>("lhs") else {
+                continue;
+            };
+            let norm_lhs = api.normalize_lhs(&lhs).unwrap_or_else(|_| lhs.clone());
+            if own_keys.contains(&(mode.clone(), norm_lhs.clone())) {
+                continue;
+            }
+            let desc = entry
+                .get::<Option<String>>("desc")
+                .ok()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    entry
+                        .get::<Option<String>>("rhs")
+                        .ok()
+                        .flatten()
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or_else(|| "external mapping".to_string());
+            map.insert((mode.clone(), norm_lhs), ExternalBinding { lhs, desc });
+        }
+    }
+    map
+}
+
+fn sort_conflicts(conflicts: &mut [ConflictEntry]) {
+    conflicts.sort_by(|a, b| {
+        a.severity
+            .cmp(&b.severity)
+            .then_with(|| a.mode.cmp(&b.mode))
+            .then_with(|| a.lhs.cmp(&b.lhs))
+    });
+}
+
+pub fn detect_conflicts_raw(lua: &Lua) -> Vec<ConflictEntry> {
+    let bindings = collect_schema_bindings(lua);
+    let modes: HashSet<String> = bindings.iter().map(|b| b.mode.clone()).collect();
+    let external = collect_external_keymaps(lua, &modes);
+
+    let mut seen: HashMap<(String, String), (String, Vec<String>)> = HashMap::new();
+    for b in &bindings {
+        let entry = seen
+            .entry((b.mode.clone(), b.norm_lhs.clone()))
+            .or_insert_with(|| (b.lhs.clone(), Vec::new()));
+        if !entry.1.iter().any(|a| a == &b.action_id) {
+            entry.1.push(b.action_id.clone());
+        }
+    }
+
+    let mut conflicts = Vec::new();
+
+    // 1. Plugin-vs-plugin exact conflicts (Error).
+    for ((mode, norm_lhs), (display_lhs, actions)) in &seen {
+        if actions.len() > 1 {
+            conflicts.push(ConflictEntry {
+                mode: mode.clone(),
+                lhs: display_lhs.clone(),
+                severity: ConflictSeverity::Error,
+                kind: ConflictKind::Plugin,
+                actions: actions.clone(),
+            });
+        }
+
+        // 2. External / Neovim default Lua mappings (Warn).
+        if let Some(ext) = external.get(&(mode.clone(), norm_lhs.clone())) {
+            let mut list = actions.clone();
+            list.push(format!("{} ({})", ext.desc, ext.lhs));
+            conflicts.push(ConflictEntry {
+                mode: mode.clone(),
+                lhs: display_lhs.clone(),
+                severity: ConflictSeverity::Warn,
+                kind: ConflictKind::External,
+                actions: list,
+            });
+        }
+
+        // 3. Common C built-in Neovim keys (Warn).
+        if let Some(desc) = builtin_key_desc(mode, norm_lhs) {
+            let mut list = actions.clone();
+            list.push(desc.to_string());
+            conflicts.push(ConflictEntry {
+                mode: mode.clone(),
+                lhs: display_lhs.clone(),
+                severity: ConflictSeverity::Warn,
+                kind: ConflictKind::BuiltIn,
+                actions: list,
+            });
+        }
+    }
+
+    // 4. Prefix overlaps between distinct schema bindings in the same mode (Warn).
+    let mut prefix_seen: HashSet<(String, String, String)> = HashSet::new();
+    for i in 0..bindings.len() {
+        for j in 0..bindings.len() {
+            if i == j || bindings[i].mode != bindings[j].mode {
+                continue;
+            }
+            let a = &bindings[i];
+            let b = &bindings[j];
+            if a.action_id == b.action_id {
+                continue;
+            }
+            if is_key_prefix(&a.norm_lhs, &b.norm_lhs) {
+                let key = (a.mode.clone(), a.norm_lhs.clone(), b.norm_lhs.clone());
+                if prefix_seen.insert(key) {
+                    conflicts.push(ConflictEntry {
+                        mode: a.mode.clone(),
+                        lhs: a.lhs.clone(),
+                        severity: ConflictSeverity::Warn,
+                        kind: ConflictKind::Prefix,
+                        actions: vec![a.action_id.clone(), format!("{} ({})", b.action_id, b.lhs)],
+                    });
+                }
+            }
+        }
+    }
+
+    sort_conflicts(&mut conflicts);
+    conflicts
+}
+
+/// Check conflicts for a single candidate key (used live inside `KeymapCapture`).
+pub fn check_keymap_conflicts(
+    lua: &Lua,
+    action_id: &str,
+    modes: &[String],
+    candidate_lhs: &str,
+) -> Vec<ConflictEntry> {
+    if candidate_lhs.is_empty() {
+        return Vec::new();
+    }
+    let norm_lhs = normalize_for_compare(lua, candidate_lhs);
+    let bindings = collect_schema_bindings(lua);
+    let mode_set: HashSet<String> = modes.iter().cloned().collect();
+    let external = collect_external_keymaps(lua, &mode_set);
+    let mut conflicts = Vec::new();
+
+    for mode in modes {
+        let mut exact_plugin = Vec::new();
+        for b in &bindings {
+            if b.mode != *mode || b.action_id == action_id {
+                continue;
+            }
+            if b.norm_lhs == norm_lhs {
+                if !exact_plugin.iter().any(|a| a == &b.action_id) {
+                    exact_plugin.push(b.action_id.clone());
+                }
+            } else if is_key_prefix(&norm_lhs, &b.norm_lhs) || is_key_prefix(&b.norm_lhs, &norm_lhs)
+            {
+                conflicts.push(ConflictEntry {
+                    mode: mode.clone(),
+                    lhs: candidate_lhs.to_string(),
+                    severity: ConflictSeverity::Warn,
+                    kind: ConflictKind::Prefix,
+                    actions: vec![format!("{} ({})", b.action_id, b.lhs)],
+                });
+            }
+        }
+        if !exact_plugin.is_empty() {
+            conflicts.push(ConflictEntry {
+                mode: mode.clone(),
+                lhs: candidate_lhs.to_string(),
+                severity: ConflictSeverity::Error,
+                kind: ConflictKind::Plugin,
+                actions: exact_plugin,
+            });
+        }
+        if let Some(ext) = external.get(&(mode.clone(), norm_lhs.clone())) {
+            conflicts.push(ConflictEntry {
+                mode: mode.clone(),
+                lhs: candidate_lhs.to_string(),
+                severity: ConflictSeverity::Warn,
+                kind: ConflictKind::External,
+                actions: vec![ext.desc.clone()],
+            });
+        }
+        if let Some(desc) = builtin_key_desc(mode, &norm_lhs) {
+            conflicts.push(ConflictEntry {
+                mode: mode.clone(),
+                lhs: candidate_lhs.to_string(),
+                severity: ConflictSeverity::Warn,
+                kind: ConflictKind::BuiltIn,
+                actions: vec![desc.to_string()],
+            });
+        }
+    }
+
+    sort_conflicts(&mut conflicts);
     conflicts
 }
 
@@ -404,12 +714,14 @@ fn apply_keymaps_inner(lua: &Lua) -> LuaResult<()> {
     }
 
     for c in detect_conflicts_raw(lua) {
-        let _ = api.notify_warn(&format!(
-            "nvim_core: keymap conflict in mode '{}' for '{}': {}",
-            c.mode,
-            c.lhs,
-            c.actions.join(", ")
-        ));
+        if c.severity == ConflictSeverity::Error {
+            let _ = api.notify_warn(&format!(
+                "nvim_core: keymap conflict in mode '{}' for '{}': {}",
+                c.mode,
+                c.lhs,
+                c.actions.join(", ")
+            ));
+        }
     }
 
     let mut new_bindings = Vec::new();
@@ -437,10 +749,12 @@ fn apply_keymaps_inner(lua: &Lua) -> LuaResult<()> {
                 opts.set("desc", format!("{} (nvim_core)", item.label))?;
                 for mode in modes {
                     for lhs in &lhs_list {
+                        let norm_lhs = api.normalize_lhs(lhs).unwrap_or_else(|_| lhs.clone());
                         api.keymap_set(&mode, lhs, handler.clone(), &opts)?;
                         new_bindings.push(BoundKeymap {
                             mode: mode.clone(),
                             lhs: lhs.clone(),
+                            norm_lhs,
                         });
                     }
                 }
@@ -518,9 +832,11 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
             let conflicts = detect_conflicts_raw(lua);
             let out = lua.create_table_with_capacity(conflicts.len(), 0)?;
             for (idx, c) in conflicts.into_iter().enumerate() {
-                let row = lua.create_table_with_capacity(0, 3)?;
+                let row = lua.create_table_with_capacity(0, 5)?;
                 row.set("mode", c.mode)?;
                 row.set("lhs", c.lhs)?;
+                row.set("severity", c.severity.as_str())?;
+                row.set("kind", c.kind.as_str())?;
                 row.set("actions", lua.create_sequence_from(c.actions)?)?;
                 out.set(idx + 1, row)?;
             }
@@ -562,5 +878,26 @@ impl Plugin for SettingsPlugin {
                 nvim::api(lua)?.notify_info(&format!("nvim_core: settings reloaded from {path}"))
             },
         )]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_key_prefix_detects_strict_prefixes_only() {
+        assert!(is_key_prefix(" f", " ff"));
+        assert!(!is_key_prefix(" ff", " ff"));
+        assert!(!is_key_prefix("", " ff"));
+        assert!(!is_key_prefix(" e", " ff"));
+    }
+
+    #[test]
+    fn builtin_key_desc_matches_common_keys() {
+        assert!(builtin_key_desc("n", "<C-W>").is_some());
+        assert!(builtin_key_desc("n", "j").is_some());
+        assert!(builtin_key_desc("t", "<C-\\><C-N>").is_some());
+        assert!(builtin_key_desc("n", " sf").is_none());
     }
 }
