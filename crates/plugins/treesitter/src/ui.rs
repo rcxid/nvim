@@ -5,7 +5,12 @@ use std::path::Path;
 use mlua::prelude::*;
 use nvim_sdk::{nvim, plugin::Plugin};
 
-use crate::{TreesitterPlugin, config::keys, registry::PARSERS};
+use crate::{
+    TreesitterPlugin,
+    config::keys,
+    installer,
+    registry::{PARSERS, find_parser},
+};
 
 #[derive(Default)]
 struct TreesitterState {
@@ -132,6 +137,64 @@ pub fn status(lua: &Lua) -> LuaResult<()> {
     api.notify_info(&lines.join("\n"))
 }
 
+pub fn install_lang(lua: &Lua, lang: &str) -> LuaResult<()> {
+    let Some(spec) = find_parser(lang) else {
+        let supported: Vec<&str> = PARSERS.iter().map(|p| p.lang).collect();
+        return nvim::api(lua)?.notify_warn(&format!(
+            "treesitter: unknown parser '{lang}'. Curated: {}",
+            supported.join(", ")
+        ));
+    };
+
+    let dir = data_dir(lua)?;
+    let api = nvim::api(lua)?;
+    api.rtp_prepend(&dir)?;
+    let _ = api.notify_info(&format!("treesitter: installing '{lang}'..."));
+    drop(api);
+
+    let res = installer::install_parser(spec, Path::new(&dir)).map_err(nvim::to_lua_err)?;
+
+    let bufs = nvim::api(lua)?.list_bufs()?;
+    for buf in bufs {
+        if resolve_buf_lang(lua, buf)?.as_deref() == Some(lang) {
+            let _ = start_for_buf(lua, buf);
+        }
+    }
+
+    nvim::api(lua)?.notify_info(&format!(
+        "treesitter: installed '{}' ({} queries) -> {}",
+        res.lang,
+        res.query_count,
+        res.parser_path.display()
+    ))
+}
+
+pub fn install_interactive(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let items: Vec<String> = PARSERS
+        .iter()
+        .map(|spec| {
+            let state = if api.treesitter_lang_installed(spec.lang) {
+                "installed"
+            } else {
+                "missing"
+            };
+            format!("{} ({state})", spec.lang)
+        })
+        .collect();
+    let opts = lua.create_table_with_capacity(0, 1)?;
+    opts.set("prompt", "Install Tree-sitter parser:")?;
+    let on_choice = lua.create_function(|lua, choice: Option<String>| {
+        if let Some(selected) = choice {
+            if let Some(lang) = selected.split_whitespace().next() {
+                install_lang(lua, lang)?;
+            }
+        }
+        Ok(())
+    })?;
+    api.ui_select(items, &opts, on_choice)
+}
+
 fn setup_inner(lua: &Lua) -> LuaResult<()> {
     {
         let mut st = nvim::state_mut::<TreesitterState>(lua)?;
@@ -176,6 +239,13 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         lua.create_function(|lua, ()| toggle_current(lua))?,
     )?;
     tbl.set("status", lua.create_function(|lua, ()| status(lua))?)?;
+    tbl.set(
+        "install",
+        lua.create_function(|lua, lang: Option<String>| match lang {
+            Some(l) if !l.trim().is_empty() => install_lang(lua, l.trim()),
+            _ => install_interactive(lua),
+        })?,
+    )?;
     Ok(tbl)
 }
 

@@ -1,6 +1,7 @@
 //! Built-in `vim.treesitter` management plugin for `nvim_core`.
 
 pub mod config;
+pub mod installer;
 pub mod registry;
 pub mod ui;
 
@@ -33,6 +34,20 @@ impl Plugin for TreesitterPlugin {
                 "NvimCoreTreesitterStatus",
                 "Show Tree-sitter parser status for the current buffer and curated list",
                 |lua, _| ui::status(lua),
+            ),
+            CommandSpec::with_optional_arg(
+                "NvimCoreTreesitterInstall",
+                "Install a curated Tree-sitter parser and its highlight queries",
+                |lua, opts| {
+                    let arg: Option<String> = opts.get("args")?;
+                    let trimmed = arg.unwrap_or_default();
+                    let lang = trimmed.trim();
+                    if lang.is_empty() {
+                        ui::install_interactive(lua)
+                    } else {
+                        ui::install_lang(lua, lang)
+                    }
+                },
             ),
         ]
     }
