@@ -406,6 +406,7 @@ dependencies = [
 name = "nvim_treesitter"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "mlua",
  "nvim_core_types",
  "nvim_sdk",

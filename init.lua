@@ -4,6 +4,7 @@ vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
 require("config.options")
+vim.cmd.colorscheme("nvim_core")
 require("config.lsp").setup()
 
 local core = require("nvim_core")
