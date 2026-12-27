@@ -1,0 +1,11 @@
+[package]
+name = "nvim_agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+mlua = { workspace = true }
+nvim_core_types = { workspace = true }
+nvim_sdk = { workspace = true }
+nvim_ui = { workspace = true }
