@@ -66,7 +66,7 @@ fn build_hint(
         });
     }
 
-    let (resolved_pkg, current_ver, is_ws_inherited) = if dep.workspace {
+    let (resolved_pkg, current_ver) = if dep.workspace {
         if !workspace_hints {
             return None;
         }
@@ -74,13 +74,13 @@ fn build_hint(
         if let Some(rd) = root_dep {
             if rd.is_path {
                 return Some(HintDisplay {
-                    text: "  → ws path".to_string(),
+                    text: "  path".to_string(),
                     hl: "Comment",
                 });
             }
             if rd.is_git {
                 return Some(HintDisplay {
-                    text: "  → ws git".to_string(),
+                    text: "  git".to_string(),
                     hl: "Comment",
                 });
             }
@@ -89,10 +89,10 @@ fn build_hint(
                     .get(&rd.package)
                     .and_then(|v| v.first().cloned())
             });
-            (rd.package.clone(), ver, true)
+            (rd.package.clone(), ver)
         } else {
             return Some(HintDisplay {
-                text: "  → ws (unresolved)".to_string(),
+                text: "  (unresolved)".to_string(),
                 hl: "DiagnosticWarn",
             });
         }
@@ -102,7 +102,7 @@ fn build_hint(
                 .get(&dep.package)
                 .and_then(|v| v.first().cloned())
         });
-        (dep.package.clone(), ver, false)
+        (dep.package.clone(), ver)
     };
 
     let Some(cur_ver) = current_ver else {
@@ -113,37 +113,29 @@ fn build_hint(
     let latest = latest_version(&versions, show_prerelease);
     let kind = classify_upgrade(&cur_ver, &versions, latest.as_deref());
 
-    let prefix = if is_ws_inherited { "→ ws " } else { "" };
     let hint = match kind {
         UpgradeKind::Yanked => HintDisplay {
-            text: format!("  {prefix}{cur_ver} ⚠ yanked"),
+            text: format!("  {cur_ver} ⚠ yanked"),
             hl: "DiagnosticError",
         },
         UpgradeKind::Major => {
             let lat = latest.as_deref().unwrap_or(&cur_ver);
             HintDisplay {
-                text: format!("  {prefix}{cur_ver} ↑ {lat} (major)"),
+                text: format!("  {cur_ver} ↑ {lat} (major)"),
                 hl: "DiagnosticError",
             }
         }
         UpgradeKind::Compatible => {
             let lat = latest.as_deref().unwrap_or(&cur_ver);
             HintDisplay {
-                text: format!("  {prefix}{cur_ver} ↑ {lat}"),
+                text: format!("  {cur_ver} ↑ {lat}"),
                 hl: "DiagnosticWarn",
             }
         }
-        UpgradeKind::UpToDate => {
-            let label = if is_ws_inherited {
-                format!("  {prefix}{cur_ver}")
-            } else {
-                format!("  ✓ {cur_ver}")
-            };
-            HintDisplay {
-                text: label,
-                hl: "Comment",
-            }
-        }
+        UpgradeKind::UpToDate => HintDisplay {
+            text: format!("  ✓ {cur_ver}"),
+            hl: "Comment",
+        },
     };
     Some(hint)
 }
