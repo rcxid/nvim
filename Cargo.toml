@@ -18,6 +18,7 @@ chrono = "0.4.46"
 mlua = { version = "0.12.3", features = ["luajit", "module"] }
 nvim_accel_jk = { path = "crates/plugins/accel_jk" }
 nvim_agent = { path = "crates/plugins/agent" }
+nvim_autopairs = { path = "crates/plugins/autopairs" }
 nvim_comment = { path = "crates/plugins/comment" }
 nvim_core_types = { path = "crates/core" }
 nvim_dock = { path = "crates/plugins/dock" }

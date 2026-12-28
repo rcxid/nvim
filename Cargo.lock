@@ -282,6 +282,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvim_autopairs"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
+]
+
+[[package]]
 name = "nvim_comment"
 version = "0.1.0"
 dependencies = [
@@ -297,6 +306,7 @@ dependencies = [
  "mlua",
  "nvim_accel_jk",
  "nvim_agent",
+ "nvim_autopairs",
  "nvim_comment",
  "nvim_core_types",
  "nvim_dock",

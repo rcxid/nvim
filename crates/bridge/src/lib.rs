@@ -7,6 +7,7 @@ use nvim_sdk::plugin::ModuleEntry;
 const MODULES: &[ModuleEntry] = &[
     ModuleEntry::of::<nvim_accel_jk::AccelJkPlugin>(),
     ModuleEntry::of::<nvim_agent::AgentPlugin>(),
+    ModuleEntry::of::<nvim_autopairs::AutopairsPlugin>(),
     ModuleEntry::of::<nvim_comment::CommentPlugin>(),
     ModuleEntry::of::<debug::DebugPlugin>(),
     ModuleEntry::of::<nvim_dock::DockPlugin>(),
