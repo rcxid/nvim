@@ -337,6 +337,7 @@ dependencies = [
 name = "nvim_crates"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "mlua",
  "nvim_core_types",
  "nvim_sdk",

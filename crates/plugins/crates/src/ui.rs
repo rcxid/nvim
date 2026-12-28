@@ -96,6 +96,7 @@ fn build_hint(
     ws: &WorkspaceInfo,
     show_prerelease: bool,
     workspace_hints: bool,
+    min_age_hints: Option<std::time::Duration>,
 ) -> Option<HintDisplay> {
     if dep.is_path {
         return Some(HintDisplay {
@@ -154,7 +155,7 @@ fn build_hint(
     };
 
     let versions = get_cached_versions(lua, &resolved_pkg);
-    let latest = latest_version(&versions, show_prerelease);
+    let latest = latest_version(&versions, show_prerelease, min_age_hints);
     let kind = classify_upgrade(&cur_ver, &versions, latest.as_deref());
 
     let hint = match kind {
@@ -189,6 +190,7 @@ fn render_buffer(lua: &Lua, buf: i64) -> LuaResult<()> {
     let enabled = settings.get(keys::ENABLED);
     let show_prerelease = settings.get(keys::SHOW_PRERELEASE);
     let workspace_hints = settings.get(keys::WORKSPACE_HINTS);
+    let hide_cooldown_hints = settings.get(keys::COOLDOWN_HIDE_IN_HINTS);
 
     let api = nvim::api(lua)?;
     if !api.buf_is_valid(buf).unwrap_or(false) {
@@ -208,13 +210,30 @@ fn render_buffer(lua: &Lua, buf: i64) -> LuaResult<()> {
     drop(api);
 
     let ws = load_workspace(Path::new(&name));
+    let ws_root = ws
+        .root_manifest
+        .as_deref()
+        .and_then(Path::parent)
+        .or_else(|| Path::new(&name).parent());
+    let min_age_hints = if hide_cooldown_hints {
+        index::read_min_publish_age(ws_root)
+    } else {
+        None
+    };
     let api = nvim::api(lua)?;
     for dep in &ws.file_deps {
         let row = i64::try_from(dep.line).unwrap_or(-1);
         if row < 0 || row >= line_count {
             continue;
         }
-        let Some(hint) = build_hint(lua, dep, &ws, show_prerelease, workspace_hints) else {
+        let Some(hint) = build_hint(
+            lua,
+            dep,
+            &ws,
+            show_prerelease,
+            workspace_hints,
+            min_age_hints,
+        ) else {
             continue;
         };
         let _ = api.buf_set_extmark_eol(lua, buf, ns, row, &hint.text, hint.hl);
@@ -262,6 +281,7 @@ fn complete_at_cursor(lua: &Lua) -> LuaResult<()> {
         return Ok(());
     }
     let show_prerelease = settings.get(keys::SHOW_PRERELEASE);
+    let hide_cooldown_completion = settings.get(keys::COOLDOWN_HIDE_IN_COMPLETION);
     let api = nvim::api(lua)?;
     let buf = api.get_current_buf()?;
     let name = api.buf_get_name(buf).unwrap_or_default();
@@ -292,8 +312,8 @@ fn complete_at_cursor(lua: &Lua) -> LuaResult<()> {
             package,
             prefix,
         } => {
+            let ws = load_workspace(Path::new(&name));
             let pkg = if package == alias {
-                let ws = load_workspace(Path::new(&name));
                 ws.workspace_deps
                     .get(&alias)
                     .map(|d| d.package.clone())
@@ -301,8 +321,18 @@ fn complete_at_cursor(lua: &Lua) -> LuaResult<()> {
             } else {
                 package
             };
+            let ws_root = ws
+                .root_manifest
+                .as_deref()
+                .and_then(Path::parent)
+                .or_else(|| Path::new(&name).parent());
+            let min_age = if hide_cooldown_completion {
+                index::read_min_publish_age(ws_root)
+            } else {
+                None
+            };
             let versions = get_cached_versions(lua, &pkg);
-            version_candidates(&versions, &prefix, show_prerelease)
+            version_candidates(&versions, &prefix, show_prerelease, min_age)
         }
         CompletionKind::Feature {
             alias,
@@ -426,9 +456,21 @@ pub fn upgrade_current(lua: &Lua) -> LuaResult<()> {
     let cur_line = usize::try_from(cur_row).unwrap_or(0);
     drop(api);
 
-    let show_prerelease = CratesPlugin::settings(lua).get(keys::SHOW_PRERELEASE);
+    let settings = CratesPlugin::settings(lua);
+    let show_prerelease = settings.get(keys::SHOW_PRERELEASE);
+    let hide_cooldown_hints = settings.get(keys::COOLDOWN_HIDE_IN_HINTS);
     let manifest_path = PathBuf::from(&name);
     let ws = load_workspace(&manifest_path);
+    let ws_root = ws
+        .root_manifest
+        .as_deref()
+        .and_then(Path::parent)
+        .or_else(|| manifest_path.parent());
+    let min_age_hints = if hide_cooldown_hints {
+        index::read_min_publish_age(ws_root)
+    } else {
+        None
+    };
     let Some(dep) = ws.file_deps.iter().find(|d| d.line == cur_line) else {
         return Toast::info(lua, "crates: cursor is not on a dependency line");
     };
@@ -436,7 +478,7 @@ pub fn upgrade_current(lua: &Lua) -> LuaResult<()> {
         return Toast::info(lua, "crates: dependency has no upgradable version");
     };
     let versions = get_cached_versions(lua, &target.package);
-    let Some(latest) = latest_version(&versions, show_prerelease) else {
+    let Some(latest) = latest_version(&versions, show_prerelease, min_age_hints) else {
         return Toast::info(
             lua,
             &format!("crates: no version metadata found for '{}'", target.package),
@@ -476,9 +518,21 @@ pub fn upgrade_all(lua: &Lua) -> LuaResult<()> {
     }
     drop(api);
 
-    let show_prerelease = CratesPlugin::settings(lua).get(keys::SHOW_PRERELEASE);
+    let settings = CratesPlugin::settings(lua);
+    let show_prerelease = settings.get(keys::SHOW_PRERELEASE);
+    let hide_cooldown_hints = settings.get(keys::COOLDOWN_HIDE_IN_HINTS);
     let manifest_path = PathBuf::from(&name);
     let ws = load_workspace(&manifest_path);
+    let ws_root = ws
+        .root_manifest
+        .as_deref()
+        .and_then(Path::parent)
+        .or_else(|| manifest_path.parent());
+    let min_age_hints = if hide_cooldown_hints {
+        index::read_min_publish_age(ws_root)
+    } else {
+        None
+    };
     let mut by_file: HashMap<PathBuf, HashMap<usize, String>> = HashMap::new();
 
     for dep in &ws.file_deps {
@@ -486,7 +540,7 @@ pub fn upgrade_all(lua: &Lua) -> LuaResult<()> {
             continue;
         };
         let versions = get_cached_versions(lua, &target.package);
-        let Some(latest) = latest_version(&versions, show_prerelease) else {
+        let Some(latest) = latest_version(&versions, show_prerelease, min_age_hints) else {
             continue;
         };
         if classify_upgrade(&target.current_ver, &versions, Some(&latest))

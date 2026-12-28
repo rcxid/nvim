@@ -1,8 +1,11 @@
 //! Pure-Rust completion engine for `Cargo.toml` (`version`, `features`, option keys; zero `mlua`).
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, SystemTime},
+};
 
-use crate::index::{CrateVersionInfo, latest_version, parse_semver};
+use crate::index::{CrateVersionInfo, is_in_cooldown, latest_version, parse_semver};
 
 /// Static list of valid inline-table keys inside Cargo dependency entries.
 const OPTION_KEYS: &[&str] = &[
@@ -261,10 +264,13 @@ pub fn version_candidates(
     versions: &[CrateVersionInfo],
     prefix: &str,
     show_prerelease: bool,
+    min_publish_age: Option<Duration>,
 ) -> Vec<CompletionItem> {
+    let now = SystemTime::now();
     let mut items: Vec<(Option<crate::index::Semver>, &CrateVersionInfo)> = versions
         .iter()
         .filter(|v| v.vers.starts_with(prefix))
+        .filter(|v| !is_in_cooldown(v, min_publish_age, now))
         .filter_map(|v| {
             let sem = parse_semver(&v.vers);
             if !show_prerelease && sem.as_ref().is_some_and(|s| s.is_prerelease()) {
@@ -301,7 +307,8 @@ pub fn feature_candidates(
             versions.iter().find(|v| v.vers == clean)
         })
         .or_else(|| {
-            latest_version(versions, false).and_then(|lat| versions.iter().find(|v| v.vers == lat))
+            latest_version(versions, false, None)
+                .and_then(|lat| versions.iter().find(|v| v.vers == lat))
         });
     let Some(ver) = target else {
         return Vec::new();
@@ -374,6 +381,7 @@ mod tests {
             vers: "1.0.230".into(),
             yanked: false,
             features,
+            pubtime: None,
         }];
         let mut existing = HashSet::new();
         existing.insert("default".to_string());

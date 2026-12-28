@@ -9,6 +9,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use chrono::DateTime;
 use serde::Deserialize;
 
 /// Parsed numeric semver tuple with optional pre-release flag.
@@ -83,6 +84,87 @@ pub struct CrateVersionInfo {
     pub yanked: bool,
     #[serde(default)]
     pub features: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub pubtime: Option<String>,
+}
+
+/// Parse a Cargo duration string like `"3 days"`, `"72 hours"`, `"30 mins"`, `"2 weeks"`.
+pub fn parse_duration_str(raw: &str) -> Option<Duration> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut parts = trimmed.split_whitespace();
+    let num_str = parts.next()?;
+    let value = num_str.parse::<u64>().ok()?;
+    let unit = parts.next().unwrap_or("secs").to_ascii_lowercase();
+    let secs_per_unit = match unit.as_str() {
+        "s" | "sec" | "secs" | "second" | "seconds" => 1u64,
+        "m" | "min" | "mins" | "minute" | "minutes" => 60,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+        "d" | "day" | "days" => 86_400,
+        "w" | "week" | "weeks" => 604_800,
+        _ => return None,
+    };
+    Some(Duration::from_secs(value.saturating_mul(secs_per_unit)))
+}
+
+fn read_min_publish_age_from_file(path: &Path) -> Option<Duration> {
+    let content = fs::read_to_string(path).ok()?;
+    let parsed: toml::Value = toml::from_str(&content).ok()?;
+    let raw = parsed
+        .get("registry")
+        .and_then(|r| r.get("global-min-publish-age"))
+        .and_then(toml::Value::as_str)?;
+    parse_duration_str(raw)
+}
+
+/// Resolve `[registry] global-min-publish-age` from project `.cargo/config.toml`
+/// or global `$CARGO_HOME/config.toml` (falling back to `~/.cargo/config.toml`).
+pub fn read_min_publish_age(workspace_root: Option<&Path>) -> Option<Duration> {
+    if let Some(root) = workspace_root {
+        for rel in [".cargo/config.toml", ".cargo/config"] {
+            if let Some(dur) = read_min_publish_age_from_file(&root.join(rel)) {
+                return Some(dur);
+            }
+        }
+    }
+    let cargo_home = env::var("CARGO_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var("HOME")
+                .ok()
+                .map(|h| PathBuf::from(h).join(".cargo"))
+        });
+    if let Some(home) = cargo_home {
+        for rel in ["config.toml", "config"] {
+            if let Some(dur) = read_min_publish_age_from_file(&home.join(rel)) {
+                return Some(dur);
+            }
+        }
+    }
+    None
+}
+
+/// Return `true` if `ver` has a `pubtime` timestamp newer than `min_age` relative to `now`.
+pub fn is_in_cooldown(ver: &CrateVersionInfo, min_age: Option<Duration>, now: SystemTime) -> bool {
+    let Some(required) = min_age else {
+        return false;
+    };
+    let Some(ref raw_time) = ver.pubtime else {
+        return false;
+    };
+    let Ok(parsed) = DateTime::parse_from_rfc3339(raw_time) else {
+        return false;
+    };
+    let published: SystemTime = parsed.into();
+    match now.duration_since(published) {
+        Ok(elapsed) => elapsed < required,
+        // Future timestamp relative to local clock is treated as still cooling down.
+        Err(_) => true,
+    }
 }
 
 /// Classification of an installed/declared version against the newest available version.
@@ -167,11 +249,17 @@ pub fn read_local_index(crate_name: &str) -> Vec<CrateVersionInfo> {
     Vec::new()
 }
 
-/// Select the highest non-yanked version from `versions`.
-pub fn latest_version(versions: &[CrateVersionInfo], include_prerelease: bool) -> Option<String> {
+/// Select the highest non-yanked version from `versions` respecting optional publish-age cooldown.
+pub fn latest_version(
+    versions: &[CrateVersionInfo],
+    include_prerelease: bool,
+    min_publish_age: Option<Duration>,
+) -> Option<String> {
+    let now = SystemTime::now();
     versions
         .iter()
         .filter(|v| !v.yanked)
+        .filter(|v| !is_in_cooldown(v, min_publish_age, now))
         .filter_map(|v| {
             let sem = parse_semver(&v.vers)?;
             if !include_prerelease && sem.is_prerelease() {
@@ -290,26 +378,33 @@ mod tests {
                 vers: "1.0.10".into(),
                 yanked: false,
                 features: BTreeMap::new(),
+                pubtime: None,
             },
             CrateVersionInfo {
                 vers: "1.1.0".into(),
                 yanked: false,
                 features: BTreeMap::new(),
+                pubtime: None,
             },
             CrateVersionInfo {
                 vers: "2.0.0-alpha.1".into(),
                 yanked: false,
                 features: BTreeMap::new(),
+                pubtime: None,
             },
             CrateVersionInfo {
                 vers: "0.9.0".into(),
                 yanked: true,
                 features: BTreeMap::new(),
+                pubtime: None,
             },
         ];
-        assert_eq!(latest_version(&versions, false).as_deref(), Some("1.1.0"));
         assert_eq!(
-            latest_version(&versions, true).as_deref(),
+            latest_version(&versions, false, None).as_deref(),
+            Some("1.1.0")
+        );
+        assert_eq!(
+            latest_version(&versions, true, None).as_deref(),
             Some("2.0.0-alpha.1")
         );
         assert_eq!(
@@ -339,5 +434,36 @@ mod tests {
         assert!(parsed[0].features.contains_key("default"));
         assert!(parsed[1].yanked);
         assert!(parsed[1].features.contains_key("derive"));
+    }
+
+    #[test]
+    fn parse_duration_and_cooldown_work() {
+        assert_eq!(
+            parse_duration_str("3 days"),
+            Some(Duration::from_secs(3 * 86_400))
+        );
+        assert_eq!(
+            parse_duration_str("72 hours"),
+            Some(Duration::from_secs(72 * 3600))
+        );
+        assert_eq!(parse_duration_str("invalid"), None);
+
+        let now = SystemTime::now();
+        let old = CrateVersionInfo {
+            vers: "1.0.0".into(),
+            yanked: false,
+            features: BTreeMap::new(),
+            pubtime: Some("2020-01-01T00:00:00Z".into()),
+        };
+        let future = CrateVersionInfo {
+            vers: "1.0.1".into(),
+            yanked: false,
+            features: BTreeMap::new(),
+            pubtime: Some("2099-01-01T00:00:00Z".into()),
+        };
+        let min_age = Some(Duration::from_secs(3 * 86_400));
+        assert!(!is_in_cooldown(&old, min_age, now));
+        assert!(is_in_cooldown(&future, min_age, now));
+        assert!(!is_in_cooldown(&future, None, now));
     }
 }

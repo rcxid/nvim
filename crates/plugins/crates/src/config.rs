@@ -14,6 +14,9 @@ pub mod keys {
     pub const SHOW_PRERELEASE: SettingKey<bool> = SettingKey::new("show_prerelease");
     pub const CACHE_TTL_MINS: SettingKey<i64> = SettingKey::new("cache_ttl_mins");
     pub const WORKSPACE_HINTS: SettingKey<bool> = SettingKey::new("workspace_hints");
+    pub const COOLDOWN_HIDE_IN_HINTS: SettingKey<bool> = SettingKey::new("cooldown_hide_in_hints");
+    pub const COOLDOWN_HIDE_IN_COMPLETION: SettingKey<bool> =
+        SettingKey::new("cooldown_hide_in_completion");
 }
 
 /// Returns the settings schema declared by the `crates` plugin.
@@ -64,6 +67,24 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(true),
             },
+            SettingItem {
+                key: keys::COOLDOWN_HIDE_IN_HINTS.key.into(),
+                label: "Hide cooldown in hints".into(),
+                description:
+                    "Skip versions newer than `[registry] global-min-publish-age` in upgrade hints and upgrades."
+                        .into(),
+                kind: SettingKind::Bool,
+                default: SettingValue::Bool(true),
+            },
+            SettingItem {
+                key: keys::COOLDOWN_HIDE_IN_COMPLETION.key.into(),
+                label: "Hide cooldown in completion".into(),
+                description:
+                    "Skip versions newer than `[registry] global-min-publish-age` in version completion."
+                        .into(),
+                kind: SettingKind::Bool,
+                default: SettingValue::Bool(true),
+            },
         ],
     }
 }
@@ -85,6 +106,8 @@ mod tests {
                 "show_prerelease",
                 "cache_ttl_mins",
                 "workspace_hints",
+                "cooldown_hide_in_hints",
+                "cooldown_hide_in_completion",
             ]
         );
     }
