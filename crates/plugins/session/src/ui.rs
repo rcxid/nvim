@@ -466,18 +466,26 @@ impl PickerState {
     }
 
     fn move_row(&mut self, delta: isize) {
-        let range = paginate(self.entries.len(), self.page, self.page_size);
+        let total = self.entries.len();
+        if total == 0 {
+            return;
+        }
+        let range = paginate(total, self.page, self.page_size);
         let page_len = range.end.saturating_sub(range.start);
         if page_len == 0 {
             return;
         }
+        let size = self.page_size.max(1);
         let cur = clamp_cursor(self.cursor, page_len);
-        let step = delta.unsigned_abs() % page_len;
-        self.cursor = if delta >= 0 {
-            (cur + step) % page_len
+        let global = (range.start + cur).min(total - 1);
+        let step = delta.unsigned_abs() % total;
+        let next_global = if delta >= 0 {
+            (global + step) % total
         } else {
-            (cur + page_len - step) % page_len
+            (global + total - step) % total
         };
+        self.page = next_global / size;
+        self.cursor = next_global % size;
     }
 
     fn move_page(&mut self, delta: isize) {
