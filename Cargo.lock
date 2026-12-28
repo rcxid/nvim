@@ -405,6 +405,9 @@ dependencies = [
  "mlua",
  "nvim_core_types",
  "nvim_sdk",
+ "nvim_ui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

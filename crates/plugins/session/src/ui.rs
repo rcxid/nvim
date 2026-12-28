@@ -1,11 +1,19 @@
 //! Per-directory session manager implemented in Rust via `crate::nvim::NvimApi`.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use mlua::prelude::*;
 use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_ui::components::{Menu, MenuOpts, Toast};
 
-use crate::SessionPlugin;
+use crate::{
+    SessionPlugin,
+    core::{SessionMeta, display_name_from_cwd, extract_cwd_from_vim, meta_file_name_for_vim},
+};
 
 #[derive(Default)]
 struct SessionState {
@@ -75,12 +83,107 @@ fn should_auto_restore(lua: &Lua) -> LuaResult<bool> {
     Ok(api.argc()? == 0 && api.has_ui()?)
 }
 
+fn meta_path_for(vim_path: &Path) -> PathBuf {
+    let fname = vim_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("session.vim");
+    vim_path.with_file_name(meta_file_name_for_vim(fname))
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn has_modified_buffers(lua: &Lua) -> LuaResult<bool> {
+    let api = nvim::api(lua)?;
+    for buf in api.list_bufs()? {
+        if api.get_buf_option_bool(lua, buf, "buflisted")?
+            && api.get_buf_option_str(lua, buf, "buftype")?.is_empty()
+            && api.get_buf_option_bool(lua, buf, "modified")?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+struct SessionEntry {
+    vim_path: String,
+    meta: SessionMeta,
+}
+
+fn load_session_entry(vim_path: &Path) -> Option<SessionEntry> {
+    let mpath = meta_path_for(vim_path);
+    if let Ok(raw) = fs::read_to_string(&mpath) {
+        if let Ok(meta) = serde_json::from_str::<SessionMeta>(&raw) {
+            return Some(SessionEntry {
+                vim_path: vim_path.to_string_lossy().to_string(),
+                meta,
+            });
+        }
+    }
+    // Fallback for legacy `.vim` files written before sidecar `.json` metadata existed.
+    let vim_text = fs::read_to_string(vim_path).ok()?;
+    let cwd = extract_cwd_from_vim(&vim_text).unwrap_or_else(|| {
+        vim_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("session")
+            .to_string()
+    });
+    let updated_at = fs::metadata(vim_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Some(SessionEntry {
+        vim_path: vim_path.to_string_lossy().to_string(),
+        meta: SessionMeta {
+            name: display_name_from_cwd(&cwd),
+            cwd,
+            updated_at,
+            buffer_count: 0,
+        },
+    })
+}
+
+fn list_session_entries(lua: &Lua) -> LuaResult<Vec<SessionEntry>> {
+    let dir = sessions_dir(lua)?;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(Vec::new());
+    };
+    let mut list = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("vim") {
+            if let Some(item) = load_session_entry(&path) {
+                list.push(item);
+            }
+        }
+    }
+    list.sort_by(|a, b| {
+        b.meta
+            .updated_at
+            .cmp(&a.meta.updated_at)
+            .then_with(|| a.meta.name.cmp(&b.meta.name))
+    });
+    Ok(list)
+}
+
 fn delete_inner(lua: &Lua, cwd: Option<&str>) -> LuaResult<bool> {
     let path = session_path(lua, cwd)?;
-    if !Path::new(&path).exists() {
+    let vim_path = Path::new(&path);
+    let mpath = meta_path_for(vim_path);
+    let _ = fs::remove_file(&mpath);
+    if !vim_path.exists() {
         return Ok(false);
     }
-    let deleted = fs::remove_file(&path).is_ok();
+    let deleted = fs::remove_file(vim_path).is_ok();
     if deleted {
         nvim::state_mut::<SessionState>(lua)?.touched_session = false;
     }
@@ -91,8 +194,9 @@ fn save_inner(lua: &Lua, force: bool, cwd: Option<&str>) -> LuaResult<bool> {
     let min_buffers = SessionPlugin::settings(lua)
         .get(crate::keys::MIN_BUFFERS)
         .max(1);
+    let buf_count = count_real_file_buffers(lua)?;
 
-    if !force && count_real_file_buffers(lua)? < min_buffers {
+    if !force && buf_count < min_buffers {
         let touched = nvim::state_ref::<SessionState>(lua)?.touched_session;
         if touched {
             let _ = delete_inner(lua, cwd)?;
@@ -102,7 +206,11 @@ fn save_inner(lua: &Lua, force: bool, cwd: Option<&str>) -> LuaResult<bool> {
 
     close_floating_windows(lua)?;
 
-    let path = session_path(lua, cwd)?;
+    let resolved_cwd = match cwd {
+        Some(c) if !c.is_empty() => c.to_string(),
+        _ => nvim::api(lua)?.getcwd()?,
+    };
+    let path = session_path(lua, Some(&resolved_cwd))?;
     if let Some(parent) = Path::new(&path).parent() {
         fs::create_dir_all(parent)
             .map_err(|e| LuaError::runtime(format!("failed to create sessions dir: {e}")))?;
@@ -122,6 +230,16 @@ fn save_inner(lua: &Lua, force: bool, cwd: Option<&str>) -> LuaResult<bool> {
     if let Err(err) = res {
         let _ = api.notify_warn(&format!("nvim_core: failed to save session: {err}"));
         return Ok(false);
+    }
+
+    let meta = SessionMeta {
+        name: display_name_from_cwd(&resolved_cwd),
+        cwd: resolved_cwd,
+        updated_at: unix_now_secs(),
+        buffer_count: buf_count,
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&meta) {
+        let _ = fs::write(meta_path_for(Path::new(&path)), json);
     }
 
     nvim::state_mut::<SessionState>(lua)?.touched_session = true;
@@ -146,6 +264,91 @@ fn restore_inner(lua: &Lua, cwd: Option<&str>, silent: bool) -> LuaResult<bool> 
 
     nvim::state_mut::<SessionState>(lua)?.touched_session = true;
     Ok(true)
+}
+
+fn switch_to_vim_path(lua: &Lua, vim_path: &str, name: &str) -> LuaResult<()> {
+    if has_modified_buffers(lua)? {
+        return Toast::warn(lua, "Unsaved buffers exist; save before switching session");
+    }
+    if SessionPlugin::settings(lua).get(crate::keys::AUTO_SAVE) {
+        let _ = save_inner(lua, false, None)?;
+    }
+
+    let api = nvim::api(lua)?;
+    let _ = api.cmd("silent! %bdelete!");
+    let escaped = api.fnameescape(vim_path)?;
+    if let Err(err) = api.cmd(&format!("silent! source {escaped}")) {
+        return Toast::error(lua, &format!("Failed to switch session: {err}"));
+    }
+    let _ = api.cmd("redrawtabline");
+    drop(api);
+    nvim::state_mut::<SessionState>(lua)?.touched_session = true;
+    Toast::success(lua, &format!("Switched session -> {name}"))
+}
+
+pub fn cmd_save(lua: &Lua) -> LuaResult<()> {
+    if save_inner(lua, true, None)? {
+        let path = session_path(lua, None)?;
+        Toast::success(lua, &format!("Session saved: {path}"))?;
+    }
+    Ok(())
+}
+
+pub fn cmd_restore(lua: &Lua) -> LuaResult<()> {
+    let _ = restore_inner(lua, None, false)?;
+    Ok(())
+}
+
+pub fn cmd_delete(lua: &Lua) -> LuaResult<()> {
+    if delete_inner(lua, None)? {
+        Toast::success(lua, "Session deleted")
+    } else {
+        Toast::info(lua, "No saved session to delete")
+    }
+}
+
+pub fn open_picker(lua: &Lua) -> LuaResult<()> {
+    let entries = list_session_entries(lua)?;
+    if entries.is_empty() {
+        return Toast::info(lua, "No saved sessions yet");
+    }
+    let current_path = session_path(lua, None)?;
+    let mut labels = Vec::with_capacity(entries.len());
+    let mut current_label: Option<String> = None;
+    let mut targets: Vec<(String, String)> = Vec::with_capacity(entries.len());
+
+    for entry in entries {
+        let buf_hint = if entry.meta.buffer_count > 0 {
+            format!(" ({} bufs)", entry.meta.buffer_count)
+        } else {
+            String::new()
+        };
+        let label = format!("{:<18} {}{buf_hint}", entry.meta.name, entry.meta.cwd);
+        if entry.vim_path == current_path {
+            current_label = Some(label.clone());
+        }
+        targets.push((entry.vim_path, entry.meta.name));
+        labels.push(label);
+    }
+
+    let labels_for_cb = labels.clone();
+    let on_choice = lua.create_function(move |lua, choice: String| {
+        if let Some(idx) = labels_for_cb.iter().position(|l| l == &choice) {
+            if let Some((path, name)) = targets.get(idx) {
+                switch_to_vim_path(lua, path, name)?;
+            }
+        }
+        Ok(())
+    })?;
+
+    let _ = Menu::select(
+        lua,
+        labels,
+        current_label.as_deref(),
+        MenuOpts::default().with_title("Sessions (Enter to switch)"),
+        on_choice,
+    )?;
+    Ok(())
 }
 
 fn setup_inner(lua: &Lua) -> LuaResult<()> {
@@ -214,48 +417,6 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
         })?,
     )?;
     api.create_autocmd("VimLeavePre", &leave_opts)?;
-
-    let save_cmd_opts = lua.create_table_with_capacity(0, 1)?;
-    save_cmd_opts.set("desc", "Save current directory session")?;
-    api.create_user_command(
-        "NvimCoreSessionSave",
-        lua.create_function(|lua, ()| {
-            if save_inner(lua, true, None)? {
-                let path = session_path(lua, None)?;
-                nvim::api(lua)?.notify_info(&format!("nvim_core: session saved to {path}"))?;
-            }
-            Ok(())
-        })?,
-        &save_cmd_opts,
-    )?;
-
-    let restore_cmd_opts = lua.create_table_with_capacity(0, 1)?;
-    restore_cmd_opts.set("desc", "Restore current directory session")?;
-    api.create_user_command(
-        "NvimCoreSessionRestore",
-        lua.create_function(|lua, ()| {
-            let _ = restore_inner(lua, None, false)?;
-            Ok(())
-        })?,
-        &restore_cmd_opts,
-    )?;
-
-    let delete_cmd_opts = lua.create_table_with_capacity(0, 1)?;
-    delete_cmd_opts.set("desc", "Delete current directory session")?;
-    api.create_user_command(
-        "NvimCoreSessionDelete",
-        lua.create_function(|lua, ()| {
-            let api = nvim::api(lua)?;
-            if delete_inner(lua, None)? {
-                api.notify_info("nvim_core: session deleted")?;
-            } else {
-                api.notify_info("nvim_core: no saved session to delete")?;
-            }
-            Ok(())
-        })?,
-        &delete_cmd_opts,
-    )?;
-
     Ok(())
 }
 
@@ -309,6 +470,7 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
             delete_inner(lua, cwd.as_deref())
         })?,
     )?;
+    tbl.set("list", lua.create_function(|lua, ()| open_picker(lua))?)?;
     tbl.set("setup", lua.create_function(|lua, ()| setup_inner(lua))?)?;
     Ok(tbl)
 }

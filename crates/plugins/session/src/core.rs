@@ -1,4 +1,15 @@
-//! Pure session filename and directory hashing helpers (zero `mlua` dependency).
+//! Pure session filename, metadata, and directory hashing helpers (zero `mlua` dependency).
+
+use serde::{Deserialize, Serialize};
+
+/// Sidecar metadata stored alongside each `<slug>-<hash>.vim` session script.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionMeta {
+    pub name: String,
+    pub cwd: String,
+    pub updated_at: u64,
+    pub buffer_count: i64,
+}
 
 /// Normalize a working directory path consistently across macOS, Linux, and Windows.
 fn normalize_dir(dir: &str) -> String {
@@ -67,6 +78,38 @@ pub fn session_file_name(cwd: &str) -> String {
     format!("{slug}-{hash:016x}.vim")
 }
 
+/// Generate the matching sidecar metadata filename (`<slug>-<hash>.json`) for a `.vim` session.
+pub fn meta_file_name_for_vim(vim_file: &str) -> String {
+    match vim_file.strip_suffix(".vim") {
+        Some(stem) => format!("{stem}.json"),
+        None => format!("{vim_file}.json"),
+    }
+}
+
+/// Derive a human-readable display name from a working directory path.
+pub fn display_name_from_cwd(cwd: &str) -> String {
+    let normalized = normalize_dir(cwd);
+    normalized
+        .rsplit('/')
+        .find(|p| !p.is_empty())
+        .unwrap_or("root")
+        .to_string()
+}
+
+/// Fallback extractor for legacy `.vim` sessions that do not yet have a `.json` sidecar.
+pub fn extract_cwd_from_vim(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("cd ") {
+            let path = rest.trim().replace("\\ ", " ");
+            if !path.is_empty() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +141,16 @@ mod tests {
         let win = session_file_name(r"C:\Users\dev\my app\");
         assert!(win.starts_with("my-app-"));
         assert!(win.ends_with(".vim"));
+    }
+
+    #[test]
+    fn meta_and_legacy_cwd_helpers_work() {
+        assert_eq!(
+            meta_file_name_for_vim("nvim-0123abcd.vim"),
+            "nvim-0123abcd.json"
+        );
+        assert_eq!(display_name_from_cwd("/Users/vision/code/nvim/"), "nvim");
+        let vim = "let SessionLoad = 1\ncd ~/code/my\\ app\nedit init.lua\n";
+        assert_eq!(extract_cwd_from_vim(vim).as_deref(), Some("~/code/my app"));
     }
 }
