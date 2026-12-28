@@ -65,11 +65,11 @@ struct SignSpec {
 fn sign_for_kind(kind: HunkKind) -> SignSpec {
     match kind {
         HunkKind::Add => SignSpec {
-            text: "▎",
+            text: "▌",
             hl: HL_ADD,
         },
         HunkKind::Change => SignSpec {
-            text: "▎",
+            text: "▌",
             hl: HL_CHANGE,
         },
         HunkKind::TopDelete => SignSpec {
