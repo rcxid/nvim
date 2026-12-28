@@ -48,6 +48,7 @@ crates/plugins/agent/
 
 - 直接以子进程方式启动用户本机已安装并登录的官方 CLI（例如 `codex` / `gemini`），通过 stdin/stdout（或 ACP JSON-RPC）通信。
 - **合规边界**：认证、令牌存储、请求发送完全由官方 CLI 自行管理；插件**不读取、不提取、不转发**任何 OAuth Token 或 Cookie，也不做非官方中转代理。
+- **后续增强（preset 适配）**：当前 M1 为纯文本流式模式（每轮独立调用、不绑定特定 CLI）；后续如需支持多轮会话记忆（`session resume`）或结构化显示 tool call，可在 `CliBackend` 中增加针对 `gemini` / `codex` 的轻量 preset 适配层。
 
 ### 2.2 `HttpBackend`（自研完整 Agent Loop）
 
@@ -101,7 +102,7 @@ crates/plugins/agent/
 
 ## 6. 里程碑
 
-- **M1（骨架 + 对话 MVP）**：搭建 `crates/plugins/agent/`、`PanelSlot::Right` 侧边栏、`AgentEvent` 通道与主线程轮询；先打通 `CliBackend` 基础对话与选区上下文注入。
+- **M1（骨架 + 对话 MVP）✅**：搭建 `crates/plugins/agent/`、`PanelSlot::Right` 侧边栏、`AgentEvent` 通道与主线程轮询；已打通 `CliBackend` 通用子进程对话与选区上下文注入。
 - **M2（Inline Edit & Diff）**：支持代码块 Insert / Replace 与 Diff 审查确认（先审后写）；完善 `:NvimCoreAgentStop` 取消流程。
 - **M3（`HttpBackend` + Tool Loop）**：接入 `ureq` OpenAI 兼容 SSE 流式客户端，实现最小工具集（`read_file` / `list_dir` / `search` / `edit_file` / `run_command`）与权限分级确认。
 - **M4（持久化与体验打磨）**：会话历史持久化至 `stdpath("data")/nvim_core/agent/`、敏感文件过滤完善、`dock` 状态指示集成。
