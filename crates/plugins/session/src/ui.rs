@@ -274,13 +274,44 @@ fn switch_to_vim_path(lua: &Lua, vim_path: &str, name: &str) -> LuaResult<()> {
         let _ = save_inner(lua, false, None)?;
     }
 
+    // Track and close registered panel windows before wiping buffers so stale panel
+    // splits from an older session script never corrupt the layout or tabline offset.
+    let had_tree = nvim_sdk::panel::entries(lua)
+        .unwrap_or_default()
+        .iter()
+        .any(|e| e.id == "tree");
+    let panel_wins: Vec<i64> = nvim_sdk::panel::entries(lua)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| e.win)
+        .collect();
+
     let api = nvim::api(lua)?;
+    for win in panel_wins {
+        if api.win_is_valid(win).unwrap_or(false) {
+            let _ = api.win_close(win, true);
+        }
+    }
     let _ = api.cmd("silent! %bdelete!");
     let escaped = api.fnameescape(vim_path)?;
     if let Err(err) = api.cmd(&format!("silent! source {escaped}")) {
         return Toast::error(lua, &format!("Failed to switch session: {err}"));
     }
+
+    // Reopen tree if it was open and refresh its root to the switched session's cwd.
+    if had_tree {
+        if let Some(tree_tbl) = api.loaded_core_module("tree")? {
+            if let Ok(open_fn) = tree_tbl.get::<LuaFunction>("open") {
+                let cwd = api.getcwd().ok();
+                drop(api);
+                let _ = open_fn.call::<()>(cwd);
+            }
+        }
+    }
+
+    let api = nvim::api(lua)?;
     let _ = api.cmd("redrawtabline");
+    let _ = api.cmd("redrawstatus");
     drop(api);
     nvim::state_mut::<SessionState>(lua)?.touched_session = true;
     Toast::success(lua, &format!("Switched session -> {name}"))
