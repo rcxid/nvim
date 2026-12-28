@@ -10,8 +10,16 @@ use std::{
 };
 
 use mlua::prelude::*;
+use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
-use nvim_ui::components::{Toast, ToastHandle, ToastLevel, ToastOpts, format_progress_bar};
+use nvim_ui::{
+    components::{
+        Popup, PopupOpts, Toast, ToastHandle, ToastLevel, ToastOpts, format_progress_bar,
+        viewport_rect,
+    },
+    layout::WinRect,
+    renderer::PaneView,
+};
 
 use crate::{
     CratesPlugin,
@@ -158,7 +166,7 @@ fn build_hint(
     let latest = latest_version(&versions, show_prerelease, min_age_hints);
     let kind = classify_upgrade(&cur_ver, &versions, latest.as_deref());
 
-    let hint = match kind {
+    let mut hint = match kind {
         UpgradeKind::Yanked => HintDisplay {
             text: format!("  {cur_ver} ⚠ yanked"),
             hl: "DiagnosticError",
@@ -182,6 +190,25 @@ fn build_hint(
             hl: "Comment",
         },
     };
+
+    if let Some(locked) = ws.locked_versions.get(&resolved_pkg) {
+        if locked.len() > 1 {
+            hint.text
+                .push_str(&format!("  ⚠ split: {}", locked.join(" / ")));
+            if hint.hl == "Comment" {
+                hint.hl = "DiagnosticWarn";
+            }
+        }
+    }
+    if !dep.workspace
+        && dep.section != "workspace.dependencies"
+        && ws.workspace_deps.contains_key(&dep.alias)
+    {
+        hint.text.push_str("  ⚠ in workspace");
+        if hint.hl == "Comment" {
+            hint.hl = "DiagnosticWarn";
+        }
+    }
     Some(hint)
 }
 
@@ -370,6 +397,165 @@ fn complete_at_cursor(lua: &Lua) -> LuaResult<()> {
     nvim::api(lua)?.complete(req.start_col_1based, matches)
 }
 
+fn hover_crate(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let name = api.buf_get_name(buf).unwrap_or_default();
+    if name.is_empty() || !index::is_cargo_toml(Path::new(&name)) {
+        return Ok(());
+    }
+    let cur_row = api.win_get_cursor(0)?.row.saturating_sub(1);
+    let cur_line = usize::try_from(cur_row).unwrap_or(0);
+    drop(api);
+
+    let settings = CratesPlugin::settings(lua);
+    let show_prerelease = settings.get(keys::SHOW_PRERELEASE);
+    let hide_cooldown = settings.get(keys::COOLDOWN_HIDE_IN_HINTS);
+    let manifest_path = PathBuf::from(&name);
+    let ws = load_workspace(&manifest_path);
+    let Some(dep) = ws.file_deps.iter().find(|d| d.line == cur_line) else {
+        return Ok(());
+    };
+
+    let (pkg, declared_ver, inherited) = if dep.workspace {
+        if let Some(rd) = ws.workspace_deps.get(&dep.alias) {
+            (rd.package.clone(), rd.version.clone(), true)
+        } else {
+            (dep.package.clone(), None, true)
+        }
+    } else {
+        (dep.package.clone(), dep.version.clone(), false)
+    };
+
+    let ws_root = ws
+        .root_manifest
+        .as_deref()
+        .and_then(Path::parent)
+        .or_else(|| manifest_path.parent());
+    let min_age = if hide_cooldown {
+        index::read_min_publish_age(ws_root)
+    } else {
+        None
+    };
+
+    let versions = get_cached_versions(lua, &pkg);
+    let latest_any = latest_version(&versions, show_prerelease, None);
+    let latest_ok = latest_version(&versions, show_prerelease, min_age);
+    let locked = ws.locked_versions.get(&pkg);
+
+    let mut lines: Vec<StyledLine> = Vec::new();
+    let title = if dep.alias == pkg {
+        pkg.clone()
+    } else {
+        format!("{} ({pkg})", dep.alias)
+    };
+    lines.push(StyledLine::styled(title.clone(), "Title"));
+    lines.push(StyledLine::empty());
+
+    if let Some(v) = &declared_ver {
+        let src = if inherited { " (workspace)" } else { "" };
+        lines.push(StyledLine::plain(format!("Declared:  {v}{src}")));
+    }
+    if let Some(l) = locked {
+        let hl = if l.len() > 1 {
+            "DiagnosticWarn"
+        } else {
+            "Normal"
+        };
+        lines.push(StyledLine::styled(
+            format!("Locked:    {}", l.join(", ")),
+            hl,
+        ));
+    }
+    if let Some(lat) = &latest_ok {
+        lines.push(StyledLine::styled(
+            format!("Latest:    {lat}"),
+            "DiagnosticOk",
+        ));
+    }
+    if latest_any != latest_ok {
+        if let Some(raw_lat) = &latest_any {
+            lines.push(StyledLine::styled(
+                format!("Cooldown:  {raw_lat} (waiting publish-age)"),
+                "DiagnosticWarn",
+            ));
+        }
+    }
+
+    let cur_info = declared_ver
+        .as_deref()
+        .and_then(|v| {
+            let clean = v.trim().trim_start_matches(['^', '~', '=']);
+            versions.iter().find(|it| it.vers == clean)
+        })
+        .or_else(|| {
+            latest_ok
+                .as_deref()
+                .and_then(|v| versions.iter().find(|it| it.vers == v))
+        });
+    if let Some(info) = cur_info {
+        if info.yanked {
+            lines.push(StyledLine::styled("Status:    ⚠ yanked", "DiagnosticError"));
+        }
+        if !info.features.is_empty() {
+            lines.push(StyledLine::empty());
+            lines.push(StyledLine::styled("Features:", "Identifier"));
+            for feat in info.features.keys().take(12) {
+                lines.push(StyledLine::styled(format!("  - {feat}"), "Comment"));
+            }
+            if info.features.len() > 12 {
+                lines.push(StyledLine::styled(
+                    format!("  … ({} more)", info.features.len() - 12),
+                    "Comment",
+                ));
+            }
+        }
+    }
+
+    let vp = viewport_rect(lua)?;
+    let max_w = usize::try_from((vp.width - 4).max(32)).unwrap_or(60);
+    // safe: clamped to `32..=max_w`.
+    let width = 52usize.clamp(32, max_w) as i64;
+    let max_h = usize::try_from((vp.height - 4).max(5)).unwrap_or(20);
+    // safe: clamped to `3..=max_h`.
+    let height = lines.len().clamp(3, max_h) as i64;
+    let rect = WinRect {
+        row: ((vp.height - height) / 2).max(0),
+        col: ((vp.width - width) / 2).max(0),
+        width,
+        height,
+    };
+
+    let mut popup_opts = PopupOpts::default().with_title(title).focus(true);
+    popup_opts.namespace = "nvim_core_crates_hover";
+    let popup = Popup::open(lua, rect, popup_opts)?;
+    popup.set_view(lua, &PaneView::from_lines(lines))?;
+    let popup_c = popup.clone();
+    let close = lua.create_function(move |lua, ()| popup_c.close(lua))?;
+    for lhs in ["q", "<Esc>"] {
+        popup.bind_keymap(lua, "n", lhs, close.clone())?;
+    }
+    Ok(())
+}
+
+pub fn sort_current(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let name = api.buf_get_name(buf).unwrap_or_default();
+    if name.is_empty() || !index::is_cargo_toml(Path::new(&name)) {
+        return Toast::warn(lua, "crates: current buffer is not a Cargo.toml");
+    }
+    drop(api);
+
+    let changed = edit::sort_manifest_file(Path::new(&name)).map_err(LuaError::runtime)?;
+    if !changed {
+        return Toast::info(lua, "Dependencies are already sorted");
+    }
+    let _ = nvim::api(lua)?.cmd("checktime");
+    rerender_open_manifests(lua)?;
+    Toast::success(lua, "Sorted dependencies alphabetically")
+}
+
 fn bind_buf_keymaps(lua: &Lua, buf: i64) -> LuaResult<()> {
     let api = nvim::api(lua)?;
     let map_opts = lua.create_table_with_capacity(0, 4)?;
@@ -381,6 +567,13 @@ fn bind_buf_keymaps(lua: &Lua, buf: i64) -> LuaResult<()> {
         "n",
         "gd",
         lua.create_function(|lua, ()| goto_workspace_dep(lua))?,
+        &map_opts,
+    )?;
+    map_opts.set("desc", "Show crate details")?;
+    api.keymap_set(
+        "n",
+        "K",
+        lua.create_function(|lua, ()| hover_crate(lua))?,
         &map_opts,
     )?;
 
@@ -801,6 +994,8 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
         "upgrade_all",
         lua.create_function(|lua, ()| upgrade_all(lua))?,
     )?;
+    tbl.set("sort", lua.create_function(|lua, ()| sort_current(lua))?)?;
+    tbl.set("hover", lua.create_function(|lua, ()| hover_crate(lua))?)?;
     tbl.set(
         "goto_workspace_dep",
         lua.create_function(|lua, ()| goto_workspace_dep(lua))?,

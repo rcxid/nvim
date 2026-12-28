@@ -42,6 +42,11 @@ impl Plugin for CratesPlugin {
                 "Upgrade all compatible upgradable dependencies in the current Cargo.toml",
                 |lua, _| ui::upgrade_all(lua),
             ),
+            CommandSpec::simple(
+                "NvimCoreCratesSort",
+                "Alphabetically sort dependency sections in the current Cargo.toml",
+                |lua, _| ui::sort_current(lua),
+            ),
         ]
     }
 }

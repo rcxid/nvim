@@ -98,7 +98,7 @@ crates/plugins/crates/
 
 ## 6. 里程碑
 
-- **M1（解析 + 提示 + 跳转）**：Workspace `Cargo.toml` / `Cargo.lock` 全量解析、本地 Cargo 索引读取、`extmark` 行尾升级提示（含 `workspace = true` 继承显示）与 `gd` 跳转根依赖。
-- **M2（三级补全）**：基于原生 `vim.fn.complete()` 实现 `version` / `features` / `option` 键补全。
-- **M3（联网刷新 + 一键升级）**：接入 `ureq` 拉取 Sparse Index + 磁盘 TTL 缓存，实现单条/全量升级（保留注释与排版，自动改写根 `Cargo.toml`）。
-- **M4（详情与诊断）**：Hover 详情浮窗、yanked / 多版本分裂 / 未统一 workspace 告警、`:NvimCoreCratesSort`。
+- **M1（解析 + 提示 + 跳转）✅**：Workspace `Cargo.toml` / `Cargo.lock` 全量解析、本地 Cargo 索引读取、`extmark` 行尾升级提示（含 `workspace = true` 内联版本显示）与 `gd` 跳转根依赖。
+- **M2（三级补全）✅**：基于原生 `vim.fn.complete()` 实现 `version` / `features` / `option` 键补全（兼容 NUL 分隔的 `.cache/` 索引）。
+- **M3（联网刷新 + 一键升级）✅**：后台线程经 `curl` 拉取 Sparse Index + 磁盘 TTL 缓存 + `ToastHandle` 实时进度条；支持单条/全量升级（保留注释与排版，自动改写根 `Cargo.toml`）；已额外适配 Cargo `[registry] global-min-publish-age` 冷却期（两个独立开关）。
+- **M4（详情与诊断）✅**：`K` Hover 详情浮窗、yanked / 多版本分裂 / 未统一 workspace 告警、`:NvimCoreCratesSort`。

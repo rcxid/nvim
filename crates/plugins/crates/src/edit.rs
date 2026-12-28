@@ -90,6 +90,97 @@ pub fn apply_version_updates(
     Ok(changed)
 }
 
+fn is_dep_header(line: &str) -> bool {
+    let t = line.trim();
+    if !(t.starts_with('[') && t.ends_with(']')) {
+        return false;
+    }
+    let section = t[1..t.len() - 1].trim();
+    section == "dependencies"
+        || section == "dev-dependencies"
+        || section == "build-dependencies"
+        || section == "workspace.dependencies"
+        || section.ends_with(".dependencies")
+        || section.ends_with(".dev-dependencies")
+        || section.ends_with(".build-dependencies")
+}
+
+fn dep_sort_key(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let (lhs, _) = trimmed.split_once('=')?;
+    let key = lhs.trim().trim_matches('"').trim_matches('\'');
+    (!key.is_empty()).then(|| key.to_ascii_lowercase())
+}
+
+/// Sort entries alphabetically within each dependency section of `content`.
+pub fn sort_dependency_sections(content: &str) -> String {
+    let had_trailing_nl = content.ends_with('\n');
+    let mut out: Vec<String> = Vec::new();
+    let mut in_dep = false;
+    let mut block_entries: Vec<(String, String)> = Vec::new();
+    let mut trailing_blanks: Vec<String> = Vec::new();
+
+    let flush =
+        |out: &mut Vec<String>, entries: &mut Vec<(String, String)>, blanks: &mut Vec<String>| {
+            if !entries.is_empty() {
+                entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                for (_, line) in entries.drain(..) {
+                    out.push(line);
+                }
+            }
+            out.append(blanks);
+        };
+
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_dep {
+                flush(&mut out, &mut block_entries, &mut trailing_blanks);
+            }
+            in_dep = is_dep_header(raw_line);
+            out.push(raw_line.to_string());
+            continue;
+        }
+        if !in_dep {
+            out.push(raw_line.to_string());
+            continue;
+        }
+        if let Some(key) = dep_sort_key(raw_line) {
+            block_entries.push((key, raw_line.to_string()));
+        } else if trimmed.is_empty() {
+            trailing_blanks.push(raw_line.to_string());
+        } else {
+            flush(&mut out, &mut block_entries, &mut trailing_blanks);
+            out.push(raw_line.to_string());
+        }
+    }
+    if in_dep {
+        flush(&mut out, &mut block_entries, &mut trailing_blanks);
+    }
+
+    let mut result = out.join("\n");
+    if had_trailing_nl {
+        result.push('\n');
+    }
+    result
+}
+
+/// Sort dependency sections of `manifest_path` in place. Returns `true` if modified.
+pub fn sort_manifest_file(manifest_path: &Path) -> Result<bool, String> {
+    let content = fs::read_to_string(manifest_path)
+        .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
+    let sorted = sort_dependency_sections(&content);
+    if sorted == content {
+        return Ok(false);
+    }
+    fs::write(manifest_path, sorted)
+        .map_err(|e| format!("failed to write {}: {e}", manifest_path.display()))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +202,12 @@ mod tests {
             replace_dep_version_line(r#"mlua = { workspace = true }"#, "0.12.4"),
             None
         );
+    }
+
+    #[test]
+    fn sort_dependency_sections_sorts_alphabetically_only_dep_tables() {
+        let input = "[package]\nname = \"demo\"\nedition = \"2024\"\n\n[dependencies]\nz = \"1.0\"\na = \"2.0\"\nm = { workspace = true }\n";
+        let expected = "[package]\nname = \"demo\"\nedition = \"2024\"\n\n[dependencies]\na = \"2.0\"\nm = { workspace = true }\nz = \"1.0\"\n";
+        assert_eq!(sort_dependency_sections(input), expected);
     }
 }
