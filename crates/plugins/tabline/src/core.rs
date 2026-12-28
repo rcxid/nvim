@@ -131,8 +131,10 @@ pub fn compose_tabline(
         parts.push(format!("{open_part}{close_part}"));
     }
 
+    // Keep the left sidebar offset pinned even when tabs overflow horizontally.
+    let truncate_mark = if prefix.is_empty() { "" } else { "%<" };
     ComposedTabline {
-        text: format!("{prefix}{}%#TabLineFill#", parts.join(&sep)),
+        text: format!("{prefix}{truncate_mark}{}%#TabLineFill#", parts.join(&sep)),
         ranges,
     }
 }
