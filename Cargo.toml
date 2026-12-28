@@ -25,6 +25,7 @@ nvim_crates = { path = "crates/plugins/crates" }
 nvim_dock = { path = "crates/plugins/dock" }
 nvim_finder = { path = "crates/plugins/finder" }
 nvim_git = { path = "crates/plugins/git" }
+nvim_im = { path = "crates/plugins/im" }
 nvim_scratch = { path = "crates/plugins/scratch" }
 nvim_sdk = { path = "crates/sdk" }
 nvim_session = { path = "crates/plugins/session" }
