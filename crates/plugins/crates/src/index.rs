@@ -130,15 +130,16 @@ fn find_cargo_index_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Parse newline-delimited Cargo index records (handles both raw index and `.cache/` prefix bytes).
+/// Parse Cargo index records from either raw newline-delimited index files or
+/// NUL-delimited `.cache/` files (`<header>\0<vers>\0<json>\0...`).
 pub fn parse_index_lines(content: &str) -> Vec<CrateVersionInfo> {
     let mut out = Vec::new();
-    for line in content.lines() {
-        let trimmed = line.trim();
-        let Some(json_start) = trimmed.find('{') else {
+    for segment in content.split(['\0', '\n']) {
+        let trimmed = segment.trim();
+        if !trimmed.starts_with('{') {
             continue;
-        };
-        if let Ok(info) = serde_json::from_str::<CrateVersionInfo>(&trimmed[json_start..]) {
+        }
+        if let Ok(info) = serde_json::from_str::<CrateVersionInfo>(trimmed) {
             out.push(info);
         }
     }
@@ -266,5 +267,16 @@ mod tests {
             classify_upgrade("1.1.0", &versions, Some("1.1.0")),
             UpgradeKind::UpToDate
         );
+    }
+
+    #[test]
+    fn parse_index_lines_handles_nul_delimited_cargo_cache() {
+        let cache = "\x03\x02\0etag: \"abc\"\01.0.0\0{\"vers\":\"1.0.0\",\"yanked\":false,\"features\":{\"default\":[]}}\01.0.1\0{\"vers\":\"1.0.1\",\"yanked\":true,\"features\":{\"derive\":[]}}\0";
+        let parsed = parse_index_lines(cache);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].vers, "1.0.0");
+        assert!(parsed[0].features.contains_key("default"));
+        assert!(parsed[1].yanked);
+        assert!(parsed[1].features.contains_key("derive"));
     }
 }
