@@ -1,6 +1,13 @@
 //! Neovim `extmark` virtual text hints and `gd` workspace jump for `Cargo.toml`.
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::mpsc::{self, TryRecvError},
+    thread,
+};
 
 use mlua::prelude::*;
 use nvim_sdk::{nvim, plugin::Plugin};
@@ -12,15 +19,34 @@ use crate::{
         version_candidates,
     },
     config::keys,
+    edit,
     index::{self, CrateVersionInfo, UpgradeKind, classify_upgrade, latest_version},
     workspace::{DeclaredDep, WorkspaceInfo, load_workspace},
 };
+
+const POLL_INTERVAL_MS: u64 = 150;
 
 #[derive(Default)]
 struct CratesState {
     ns: Option<i64>,
     setup_done: bool,
+    fetching: bool,
     index_cache: HashMap<String, Vec<CrateVersionInfo>>,
+}
+
+struct FetchUpdate {
+    pkg: String,
+    versions: Vec<CrateVersionInfo>,
+}
+
+struct FetchBatchOutcome {
+    updates: Vec<FetchUpdate>,
+    failed: usize,
+}
+
+fn cache_dir(lua: &Lua) -> Option<PathBuf> {
+    let base = nvim::api(lua).ok()?.stdpath("data").ok()?;
+    Some(Path::new(&base).join("nvim_core").join("crates_cache"))
 }
 
 struct HintDisplay {
@@ -43,7 +69,17 @@ fn get_cached_versions(lua: &Lua, pkg: &str) -> Vec<CrateVersionInfo> {
             return hit.clone();
         }
     }
-    let versions = index::read_local_index(pkg);
+    let ttl_i64 = CratesPlugin::settings(lua)
+        .get(keys::CACHE_TTL_MINS)
+        .clamp(5, 10080);
+    let ttl_mins = u64::try_from(ttl_i64).unwrap_or(120);
+
+    let mut versions = cache_dir(lua)
+        .map(|dir| index::read_disk_cache(&dir, pkg, ttl_mins))
+        .unwrap_or_default();
+    if versions.is_empty() {
+        versions = index::read_local_index(pkg);
+    }
     if let Ok(mut st) = nvim::state_mut::<CratesState>(lua) {
         st.index_cache.insert(pkg.to_string(), versions.clone());
     }
@@ -326,13 +362,246 @@ fn bind_buf_keymaps(lua: &Lua, buf: i64) -> LuaResult<()> {
     )
 }
 
-pub fn refresh_current(lua: &Lua) -> LuaResult<()> {
-    nvim::state_mut::<CratesState>(lua)?.index_cache.clear();
+fn resolve_upgrade_target(
+    dep: &DeclaredDep,
+    ws: &WorkspaceInfo,
+    current_manifest: &Path,
+) -> Option<UpgradeTarget> {
+    if dep.is_path || dep.is_git {
+        return None;
+    }
+    if dep.workspace {
+        let root_path = ws.root_manifest.as_ref()?;
+        let rd = ws.workspace_deps.get(&dep.alias)?;
+        if rd.is_path || rd.is_git {
+            return None;
+        }
+        let ver = rd.version.clone()?;
+        return Some(UpgradeTarget {
+            manifest: root_path.clone(),
+            line: rd.line,
+            package: rd.package.clone(),
+            alias: rd.alias.clone(),
+            current_ver: ver,
+        });
+    }
+    let ver = dep.version.clone()?;
+    Some(UpgradeTarget {
+        manifest: current_manifest.to_path_buf(),
+        line: dep.line,
+        package: dep.package.clone(),
+        alias: dep.alias.clone(),
+        current_ver: ver,
+    })
+}
+
+struct UpgradeTarget {
+    manifest: PathBuf,
+    line: usize,
+    package: String,
+    alias: String,
+    current_ver: String,
+}
+
+fn rerender_open_manifests(lua: &Lua) -> LuaResult<()> {
     let bufs = nvim::api(lua)?.list_bufs()?;
     for buf in bufs {
         let _ = render_buffer(lua, buf);
     }
-    nvim::api(lua)?.notify_info("crates: refreshed local index hints")
+    Ok(())
+}
+
+pub fn upgrade_current(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let name = api.buf_get_name(buf).unwrap_or_default();
+    if name.is_empty() || !index::is_cargo_toml(Path::new(&name)) {
+        return api.notify_warn("crates: current buffer is not a Cargo.toml");
+    }
+    let cur_row = api.win_get_cursor(0)?.row.saturating_sub(1);
+    let cur_line = usize::try_from(cur_row).unwrap_or(0);
+    drop(api);
+
+    let show_prerelease = CratesPlugin::settings(lua).get(keys::SHOW_PRERELEASE);
+    let manifest_path = PathBuf::from(&name);
+    let ws = load_workspace(&manifest_path);
+    let Some(dep) = ws.file_deps.iter().find(|d| d.line == cur_line) else {
+        return nvim::api(lua)?.notify_info("crates: cursor is not on a dependency line");
+    };
+    let Some(target) = resolve_upgrade_target(dep, &ws, &manifest_path) else {
+        return nvim::api(lua)?.notify_info("crates: dependency has no upgradable version");
+    };
+    let versions = get_cached_versions(lua, &target.package);
+    let Some(latest) = latest_version(&versions, show_prerelease) else {
+        return nvim::api(lua)?.notify_info(&format!(
+            "crates: no version metadata found for '{}'",
+            target.package
+        ));
+    };
+    let kind = classify_upgrade(&target.current_ver, &versions, Some(&latest));
+    if kind == UpgradeKind::UpToDate {
+        return nvim::api(lua)?.notify_info(&format!(
+            "crates: '{}' is already up to date ({})",
+            target.alias, target.current_ver
+        ));
+    }
+
+    let mut updates = HashMap::new();
+    updates.insert(target.line, latest.clone());
+    edit::apply_version_updates(&target.manifest, &updates).map_err(LuaError::runtime)?;
+    let _ = nvim::api(lua)?.cmd("checktime");
+    rerender_open_manifests(lua)?;
+    nvim::api(lua)?.notify_info(&format!(
+        "crates: upgraded '{}' {} -> {}",
+        target.alias, target.current_ver, latest
+    ))
+}
+
+pub fn upgrade_all(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let name = api.buf_get_name(buf).unwrap_or_default();
+    if name.is_empty() || !index::is_cargo_toml(Path::new(&name)) {
+        return api.notify_warn("crates: current buffer is not a Cargo.toml");
+    }
+    drop(api);
+
+    let show_prerelease = CratesPlugin::settings(lua).get(keys::SHOW_PRERELEASE);
+    let manifest_path = PathBuf::from(&name);
+    let ws = load_workspace(&manifest_path);
+    let mut by_file: HashMap<PathBuf, HashMap<usize, String>> = HashMap::new();
+
+    for dep in &ws.file_deps {
+        let Some(target) = resolve_upgrade_target(dep, &ws, &manifest_path) else {
+            continue;
+        };
+        let versions = get_cached_versions(lua, &target.package);
+        let Some(latest) = latest_version(&versions, show_prerelease) else {
+            continue;
+        };
+        if classify_upgrade(&target.current_ver, &versions, Some(&latest))
+            == UpgradeKind::Compatible
+        {
+            by_file
+                .entry(target.manifest)
+                .or_default()
+                .insert(target.line, latest);
+        }
+    }
+
+    let mut total_changed = 0usize;
+    for (file, updates) in &by_file {
+        total_changed += edit::apply_version_updates(file, updates).map_err(LuaError::runtime)?;
+    }
+
+    if total_changed == 0 {
+        return nvim::api(lua)?.notify_info("crates: all compatible dependencies are up to date");
+    }
+    let _ = nvim::api(lua)?.cmd("checktime");
+    rerender_open_manifests(lua)?;
+    nvim::api(lua)?.notify_info(&format!(
+        "crates: upgraded {total_changed} compatible dependencies"
+    ))
+}
+
+fn schedule_refresh_poll(
+    lua: &Lua,
+    rx: Rc<RefCell<mpsc::Receiver<FetchBatchOutcome>>>,
+) -> LuaResult<()> {
+    let cb = lua.create_function(move |lua, ()| match rx.borrow().try_recv() {
+        Ok(outcome) => {
+            let updated_count = outcome.updates.len();
+            {
+                let mut st = nvim::state_mut::<CratesState>(lua)?;
+                st.fetching = false;
+                for item in outcome.updates {
+                    st.index_cache.insert(item.pkg, item.versions);
+                }
+            }
+            rerender_open_manifests(lua)?;
+            if outcome.failed > 0 {
+                nvim::api(lua)?.notify_warn(&format!(
+                    "crates: refreshed {updated_count} crates ({} failed)",
+                    outcome.failed
+                ))
+            } else {
+                nvim::api(lua)?.notify_info(&format!("crates: refreshed {updated_count} crates"))
+            }
+        }
+        Err(TryRecvError::Empty) => schedule_refresh_poll(lua, Rc::clone(&rx)),
+        Err(TryRecvError::Disconnected) => {
+            nvim::state_mut::<CratesState>(lua)?.fetching = false;
+            nvim::api(lua)?.notify_warn("crates: background refresh stopped unexpectedly")
+        }
+    })?;
+    nvim::api(lua)?.defer_fn(cb, POLL_INTERVAL_MS)
+}
+
+pub fn refresh_current(lua: &Lua) -> LuaResult<()> {
+    let offline = CratesPlugin::settings(lua).get(keys::OFFLINE);
+    nvim::state_mut::<CratesState>(lua)?.index_cache.clear();
+    rerender_open_manifests(lua)?;
+
+    if offline {
+        return nvim::api(lua)?.notify_info("crates: refreshed local index hints (offline mode)");
+    }
+    if nvim::state_ref::<CratesState>(lua)?.fetching {
+        return nvim::api(lua)?.notify_info("crates: background refresh already running…");
+    }
+
+    let Some(dir) = cache_dir(lua) else {
+        return nvim::api(lua)?.notify_info("crates: refreshed local index hints");
+    };
+
+    let mut pkgs_set = HashSet::new();
+    let bufs = nvim::api(lua)?.list_bufs()?;
+    for buf in bufs {
+        let name = nvim::api(lua)?.buf_get_name(buf).unwrap_or_default();
+        if name.is_empty() || !index::is_cargo_toml(Path::new(&name)) {
+            continue;
+        }
+        let ws = load_workspace(Path::new(&name));
+        for dep in &ws.file_deps {
+            if dep.is_path || dep.is_git {
+                continue;
+            }
+            if dep.workspace {
+                if let Some(rd) = ws.workspace_deps.get(&dep.alias) {
+                    if !rd.is_path && !rd.is_git {
+                        pkgs_set.insert(rd.package.clone());
+                    }
+                }
+            } else {
+                pkgs_set.insert(dep.package.clone());
+            }
+        }
+    }
+
+    if pkgs_set.is_empty() {
+        return nvim::api(lua)?.notify_info("crates: refreshed local index hints");
+    }
+
+    let pkgs: Vec<String> = pkgs_set.into_iter().collect();
+    let count = pkgs.len();
+    nvim::state_mut::<CratesState>(lua)?.fetching = true;
+    let _ = nvim::api(lua)?.notify_info(&format!(
+        "crates: refreshing {count} crates from crates.io…"
+    ));
+
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut updates = Vec::new();
+        let mut failed = 0usize;
+        for pkg in pkgs {
+            match index::fetch_sparse_index(&dir, &pkg) {
+                Ok(versions) => updates.push(FetchUpdate { pkg, versions }),
+                Err(_) => failed += 1,
+            }
+        }
+        let _ = tx.send(FetchBatchOutcome { updates, failed });
+    });
+
+    schedule_refresh_poll(lua, Rc::new(RefCell::new(rx)))
 }
 
 fn setup_inner(lua: &Lua) -> LuaResult<()> {
@@ -390,6 +659,14 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     tbl.set(
         "refresh",
         lua.create_function(|lua, ()| refresh_current(lua))?,
+    )?;
+    tbl.set(
+        "upgrade",
+        lua.create_function(|lua, ()| upgrade_current(lua))?,
+    )?;
+    tbl.set(
+        "upgrade_all",
+        lua.create_function(|lua, ()| upgrade_all(lua))?,
     )?;
     tbl.set(
         "goto_workspace_dep",

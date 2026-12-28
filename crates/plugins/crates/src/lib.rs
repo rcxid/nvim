@@ -2,6 +2,7 @@
 
 pub mod completion;
 pub mod config;
+pub mod edit;
 pub mod index;
 pub mod ui;
 pub mod workspace;
@@ -25,10 +26,22 @@ impl Plugin for CratesPlugin {
     }
 
     fn commands() -> Vec<CommandSpec> {
-        vec![CommandSpec::simple(
-            "NvimCoreCratesRefresh",
-            "Refresh local Cargo index hints for open Cargo.toml buffers",
-            |lua, _| ui::refresh_current(lua),
-        )]
+        vec![
+            CommandSpec::simple(
+                "NvimCoreCratesRefresh",
+                "Refresh Cargo index hints for open Cargo.toml buffers",
+                |lua, _| ui::refresh_current(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreCratesUpgrade",
+                "Upgrade the dependency under the cursor (rewrites workspace root if inherited)",
+                |lua, _| ui::upgrade_current(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreCratesUpgradeAll",
+                "Upgrade all compatible upgradable dependencies in the current Cargo.toml",
+                |lua, _| ui::upgrade_all(lua),
+            ),
+        ]
     }
 }

@@ -5,6 +5,8 @@ use std::{
     collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, SystemTime},
 };
 
 use serde::Deserialize;
@@ -203,6 +205,65 @@ pub fn classify_upgrade(
     } else {
         UpgradeKind::Compatible
     }
+}
+
+/// Return `true` when `path` exists and its mtime is within `ttl_mins`.
+pub fn is_cache_fresh(path: &Path, ttl_mins: u64) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    let Ok(modified) = meta.modified() else {
+        return false;
+    };
+    let Ok(elapsed) = SystemTime::now().duration_since(modified) else {
+        return false;
+    };
+    elapsed <= Duration::from_secs(ttl_mins.saturating_mul(60))
+}
+
+/// Read cached Sparse Index data from `<cache_dir>/<rel>` if still fresh.
+pub fn read_disk_cache(cache_dir: &Path, crate_name: &str, ttl_mins: u64) -> Vec<CrateVersionInfo> {
+    let path = cache_dir.join(index_relative_path(crate_name));
+    if !is_cache_fresh(&path, ttl_mins) {
+        return Vec::new();
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    parse_index_lines(&String::from_utf8_lossy(&bytes))
+}
+
+/// Fetch a crate's Sparse Index entry via `curl` and persist it under `cache_dir`.
+/// Safe to invoke from a background `std::thread` (zero Lua / Neovim API calls).
+pub fn fetch_sparse_index(
+    cache_dir: &Path,
+    crate_name: &str,
+) -> Result<Vec<CrateVersionInfo>, String> {
+    let rel = index_relative_path(crate_name);
+    let url = format!(
+        "https://index.crates.io/{}",
+        rel.to_string_lossy().replace('\\', "/")
+    );
+    let output = Command::new("curl")
+        .args(["-fsSL", "--max-time", "15", &url])
+        .output()
+        .map_err(|e| format!("failed to run curl for '{crate_name}': {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("curl failed for '{crate_name}': {}", stderr.trim()));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let versions = parse_index_lines(&text);
+    if versions.is_empty() {
+        return Err(format!("empty index response for '{crate_name}'"));
+    }
+
+    let dest = cache_dir.join(&rel);
+    if let Some(parent) = dest.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&dest, output.stdout);
+    Ok(versions)
 }
 
 /// Check whether `path` is a `Cargo.toml` file.
