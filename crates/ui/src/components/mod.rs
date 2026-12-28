@@ -20,4 +20,4 @@ pub use multi_select::{MultiSelect, MultiSelectItem, MultiSelectOpts};
 pub use number_picker::{NumberPicker, NumberPickerOpts};
 pub use popup::{Popup, PopupOpts, viewport_rect};
 pub use preview::{Preview, PreviewOpts};
-pub use toast::{Toast, ToastLevel, ToastOpts, ToastPosition};
+pub use toast::{Toast, ToastHandle, ToastLevel, ToastOpts, ToastPosition, format_progress_bar};

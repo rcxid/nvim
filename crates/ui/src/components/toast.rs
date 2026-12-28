@@ -261,12 +261,95 @@ fn dismiss(lua: &Lua, id: u64) -> LuaResult<()> {
     Ok(())
 }
 
+/// Format a compact Unicode progress bar (`[██████░░░░░░]`).
+pub fn format_progress_bar(done: usize, total: usize, width: usize) -> String {
+    let w = width.max(4);
+    let filled = if total == 0 {
+        0
+    } else {
+        (done.min(total) * w) / total
+    };
+    let empty = w.saturating_sub(filled);
+    let mut out = String::with_capacity(w * 3 + 2);
+    out.push('[');
+    for _ in 0..filled {
+        out.push('█');
+    }
+    for _ in 0..empty {
+        out.push('░');
+    }
+    out.push(']');
+    out
+}
+
+/// Handle to an active [`Toast`] that can be updated in place (e.g. for live progress bars).
+#[derive(Debug, Clone)]
+pub struct ToastHandle {
+    id: u64,
+    position: ToastPosition,
+    width: i64,
+}
+
+impl ToastHandle {
+    /// Update the message text and highlight level in place.
+    pub fn update(&self, lua: &Lua, message: &str, level: ToastLevel) -> LuaResult<()> {
+        let vp = viewport_rect(lua)?;
+        let content_limit = usize::try_from((self.width - 2).max(12)).unwrap_or(36);
+        let wrapped = wrap_message(message, content_limit);
+        let max_h = (vp.height / 2).max(1);
+        // safe: capped to `max_h <= vp.height / 2`.
+        let height = (wrapped.len() as i64).clamp(1, max_h);
+
+        let popup = {
+            let mut st = nvim::state_mut::<ToastState>(lua)?;
+            let Some(entry) = st.active.iter_mut().find(|t| t.id == self.id) else {
+                return Ok(());
+            };
+            entry.height = height;
+            entry.popup.clone()
+        };
+
+        let hl = level.hl_group();
+        let styled_lines: Vec<StyledLine> = wrapped
+            .into_iter()
+            .map(|line| StyledLine::styled(format!(" {line}"), hl))
+            .collect();
+        popup.set_view(lua, &PaneView::from_lines(styled_lines))?;
+        relayout_position(lua, self.position)
+    }
+
+    /// Update the toast with a final message/level and schedule auto-dismiss.
+    pub fn finish(
+        &self,
+        lua: &Lua,
+        message: &str,
+        level: ToastLevel,
+        timeout_ms: u64,
+    ) -> LuaResult<()> {
+        self.update(lua, message, level)?;
+        if timeout_ms > 0 {
+            let id = self.id;
+            let cb = lua.create_function(move |lua, ()| {
+                let _ = dismiss(lua, id);
+                Ok(())
+            })?;
+            nvim::api(lua)?.defer_fn(cb, timeout_ms)?;
+        }
+        Ok(())
+    }
+
+    /// Dismiss this toast immediately.
+    pub fn close(&self, lua: &Lua) -> LuaResult<()> {
+        dismiss(lua, self.id)
+    }
+}
+
 /// Non-blocking floating notification popup.
 pub struct Toast;
 
 impl Toast {
-    /// Show a notification toast with explicit [`ToastOpts`].
-    pub fn show(lua: &Lua, message: &str, opts: ToastOpts) -> LuaResult<()> {
+    /// Open a persistent/updatable notification toast and return its [`ToastHandle`].
+    pub fn show_handle(lua: &Lua, message: &str, opts: ToastOpts) -> LuaResult<ToastHandle> {
         let vp = viewport_rect(lua)?;
         let (screen_w, screen_h) = (vp.width, vp.height);
 
@@ -316,6 +399,16 @@ impl Toast {
             })?;
             nvim::api(lua)?.defer_fn(cb, opts.timeout_ms)?;
         }
+        Ok(ToastHandle {
+            id,
+            position: opts.position,
+            width,
+        })
+    }
+
+    /// Show a notification toast with explicit [`ToastOpts`].
+    pub fn show(lua: &Lua, message: &str, opts: ToastOpts) -> LuaResult<()> {
+        let _ = Self::show_handle(lua, message, opts)?;
         Ok(())
     }
 
@@ -381,5 +474,12 @@ mod tests {
     fn wrap_message_preserves_word_boundaries() {
         let wrapped = wrap_message("treesitter: installed rust", 18);
         assert_eq!(wrapped, vec!["treesitter:", "installed rust"]);
+    }
+
+    #[test]
+    fn format_progress_bar_renders_expected_ratio() {
+        assert_eq!(format_progress_bar(0, 10, 10), "[░░░░░░░░░░]");
+        assert_eq!(format_progress_bar(5, 10, 10), "[█████░░░░░]");
+        assert_eq!(format_progress_bar(10, 10, 10), "[██████████]");
     }
 }

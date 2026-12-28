@@ -11,6 +11,7 @@ use std::{
 
 use mlua::prelude::*;
 use nvim_sdk::{nvim, plugin::Plugin};
+use nvim_ui::components::{Toast, ToastHandle, ToastLevel, ToastOpts, format_progress_bar};
 
 use crate::{
     CratesPlugin,
@@ -34,14 +35,17 @@ struct CratesState {
     index_cache: HashMap<String, Vec<CrateVersionInfo>>,
 }
 
-struct FetchUpdate {
-    pkg: String,
-    versions: Vec<CrateVersionInfo>,
-}
-
-struct FetchBatchOutcome {
-    updates: Vec<FetchUpdate>,
-    failed: usize,
+enum FetchEvent {
+    Progress {
+        done: usize,
+        total: usize,
+        pkg: String,
+        versions: Option<Vec<CrateVersionInfo>>,
+    },
+    Done {
+        updated: usize,
+        failed: usize,
+    },
 }
 
 fn cache_dir(lua: &Lua) -> Option<PathBuf> {
@@ -426,24 +430,27 @@ pub fn upgrade_current(lua: &Lua) -> LuaResult<()> {
     let manifest_path = PathBuf::from(&name);
     let ws = load_workspace(&manifest_path);
     let Some(dep) = ws.file_deps.iter().find(|d| d.line == cur_line) else {
-        return nvim::api(lua)?.notify_info("crates: cursor is not on a dependency line");
+        return Toast::info(lua, "crates: cursor is not on a dependency line");
     };
     let Some(target) = resolve_upgrade_target(dep, &ws, &manifest_path) else {
-        return nvim::api(lua)?.notify_info("crates: dependency has no upgradable version");
+        return Toast::info(lua, "crates: dependency has no upgradable version");
     };
     let versions = get_cached_versions(lua, &target.package);
     let Some(latest) = latest_version(&versions, show_prerelease) else {
-        return nvim::api(lua)?.notify_info(&format!(
-            "crates: no version metadata found for '{}'",
-            target.package
-        ));
+        return Toast::info(
+            lua,
+            &format!("crates: no version metadata found for '{}'", target.package),
+        );
     };
     let kind = classify_upgrade(&target.current_ver, &versions, Some(&latest));
     if kind == UpgradeKind::UpToDate {
-        return nvim::api(lua)?.notify_info(&format!(
-            "crates: '{}' is already up to date ({})",
-            target.alias, target.current_ver
-        ));
+        return Toast::info(
+            lua,
+            &format!(
+                "crates: '{}' is already up to date ({})",
+                target.alias, target.current_ver
+            ),
+        );
     }
 
     let mut updates = HashMap::new();
@@ -451,10 +458,13 @@ pub fn upgrade_current(lua: &Lua) -> LuaResult<()> {
     edit::apply_version_updates(&target.manifest, &updates).map_err(LuaError::runtime)?;
     let _ = nvim::api(lua)?.cmd("checktime");
     rerender_open_manifests(lua)?;
-    nvim::api(lua)?.notify_info(&format!(
-        "crates: upgraded '{}' {} -> {}",
-        target.alias, target.current_ver, latest
-    ))
+    Toast::success(
+        lua,
+        &format!(
+            "Upgraded '{}' {} -> {}",
+            target.alias, target.current_ver, latest
+        ),
+    )
 }
 
 pub fn upgrade_all(lua: &Lua) -> LuaResult<()> {
@@ -462,7 +472,7 @@ pub fn upgrade_all(lua: &Lua) -> LuaResult<()> {
     let buf = api.get_current_buf()?;
     let name = api.buf_get_name(buf).unwrap_or_default();
     if name.is_empty() || !index::is_cargo_toml(Path::new(&name)) {
-        return api.notify_warn("crates: current buffer is not a Cargo.toml");
+        return Toast::warn(lua, "crates: current buffer is not a Cargo.toml");
     }
     drop(api);
 
@@ -495,44 +505,93 @@ pub fn upgrade_all(lua: &Lua) -> LuaResult<()> {
     }
 
     if total_changed == 0 {
-        return nvim::api(lua)?.notify_info("crates: all compatible dependencies are up to date");
+        return Toast::info(lua, "All compatible dependencies are up to date");
     }
     let _ = nvim::api(lua)?.cmd("checktime");
     rerender_open_manifests(lua)?;
-    nvim::api(lua)?.notify_info(&format!(
-        "crates: upgraded {total_changed} compatible dependencies"
-    ))
+    Toast::success(
+        lua,
+        &format!("Upgraded {total_changed} compatible dependencies"),
+    )
 }
 
 fn schedule_refresh_poll(
     lua: &Lua,
-    rx: Rc<RefCell<mpsc::Receiver<FetchBatchOutcome>>>,
+    rx: Rc<RefCell<mpsc::Receiver<FetchEvent>>>,
+    toast: ToastHandle,
 ) -> LuaResult<()> {
-    let cb = lua.create_function(move |lua, ()| match rx.borrow().try_recv() {
-        Ok(outcome) => {
-            let updated_count = outcome.updates.len();
-            {
-                let mut st = nvim::state_mut::<CratesState>(lua)?;
-                st.fetching = false;
-                for item in outcome.updates {
-                    st.index_cache.insert(item.pkg, item.versions);
+    let cb = lua.create_function(move |lua, ()| {
+        let mut updated_any = false;
+        let mut finished: Option<(usize, usize)> = None;
+        let mut disconnected = false;
+        let mut last_progress: Option<(usize, usize, String)> = None;
+
+        loop {
+            match rx.borrow().try_recv() {
+                Ok(FetchEvent::Progress {
+                    done,
+                    total,
+                    pkg,
+                    versions,
+                }) => {
+                    if let Some(vers) = versions {
+                        nvim::state_mut::<CratesState>(lua)?
+                            .index_cache
+                            .insert(pkg.clone(), vers);
+                        updated_any = true;
+                    }
+                    last_progress = Some((done, total, pkg));
+                }
+                Ok(FetchEvent::Done { updated, failed }) => {
+                    finished = Some((updated, failed));
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
                 }
             }
+        }
+
+        if updated_any {
             rerender_open_manifests(lua)?;
-            if outcome.failed > 0 {
-                nvim::api(lua)?.notify_warn(&format!(
-                    "crates: refreshed {updated_count} crates ({} failed)",
-                    outcome.failed
-                ))
-            } else {
-                nvim::api(lua)?.notify_info(&format!("crates: refreshed {updated_count} crates"))
-            }
         }
-        Err(TryRecvError::Empty) => schedule_refresh_poll(lua, Rc::clone(&rx)),
-        Err(TryRecvError::Disconnected) => {
+
+        if let Some((updated, failed)) = finished {
             nvim::state_mut::<CratesState>(lua)?.fetching = false;
-            nvim::api(lua)?.notify_warn("crates: background refresh stopped unexpectedly")
+            let (msg, level) = if failed > 0 {
+                (
+                    format!("Refreshed {updated} crates ({failed} failed)"),
+                    ToastLevel::Warn,
+                )
+            } else {
+                (format!("✓ Refreshed {updated} crates"), ToastLevel::Success)
+            };
+            let _ = toast.finish(lua, &msg, level, 3000);
+            return Ok(());
         }
+
+        if disconnected {
+            nvim::state_mut::<CratesState>(lua)?.fetching = false;
+            let _ = toast.finish(
+                lua,
+                "Background refresh stopped unexpectedly",
+                ToastLevel::Warn,
+                3000,
+            );
+            return Ok(());
+        }
+
+        if let Some((done, total, pkg)) = last_progress {
+            let bar = format_progress_bar(done, total, 14);
+            let _ = toast.update(
+                lua,
+                &format!("{bar} {done}/{total} {pkg}"),
+                ToastLevel::Info,
+            );
+        }
+        schedule_refresh_poll(lua, Rc::clone(&rx), toast.clone())
     })?;
     nvim::api(lua)?.defer_fn(cb, POLL_INTERVAL_MS)
 }
@@ -543,14 +602,14 @@ pub fn refresh_current(lua: &Lua) -> LuaResult<()> {
     rerender_open_manifests(lua)?;
 
     if offline {
-        return nvim::api(lua)?.notify_info("crates: refreshed local index hints (offline mode)");
+        return Toast::info(lua, "Refreshed local index hints (offline)");
     }
     if nvim::state_ref::<CratesState>(lua)?.fetching {
-        return nvim::api(lua)?.notify_info("crates: background refresh already running…");
+        return Toast::info(lua, "Background refresh already running…");
     }
 
     let Some(dir) = cache_dir(lua) else {
-        return nvim::api(lua)?.notify_info("crates: refreshed local index hints");
+        return Toast::info(lua, "Refreshed local index hints");
     };
 
     let mut pkgs_set = HashSet::new();
@@ -578,30 +637,50 @@ pub fn refresh_current(lua: &Lua) -> LuaResult<()> {
     }
 
     if pkgs_set.is_empty() {
-        return nvim::api(lua)?.notify_info("crates: refreshed local index hints");
+        return Toast::info(lua, "Refreshed local index hints");
     }
 
-    let pkgs: Vec<String> = pkgs_set.into_iter().collect();
-    let count = pkgs.len();
+    let mut pkgs: Vec<String> = pkgs_set.into_iter().collect();
+    pkgs.sort();
+    let total = pkgs.len();
     nvim::state_mut::<CratesState>(lua)?.fetching = true;
-    let _ = nvim::api(lua)?.notify_info(&format!(
-        "crates: refreshing {count} crates from crates.io…"
-    ));
+
+    let bar = format_progress_bar(0, total, 14);
+    let toast = Toast::show_handle(
+        lua,
+        &format!("{bar} 0/{total} starting…"),
+        ToastOpts::default()
+            .with_title("Crates Refresh")
+            .with_level(ToastLevel::Info)
+            .with_timeout_ms(0),
+    )?;
 
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let mut updates = Vec::new();
+        let mut updated = 0usize;
         let mut failed = 0usize;
-        for pkg in pkgs {
-            match index::fetch_sparse_index(&dir, &pkg) {
-                Ok(versions) => updates.push(FetchUpdate { pkg, versions }),
-                Err(_) => failed += 1,
-            }
+        for (idx, pkg) in pkgs.into_iter().enumerate() {
+            let versions = match index::fetch_sparse_index(&dir, &pkg) {
+                Ok(v) => {
+                    updated += 1;
+                    Some(v)
+                }
+                Err(_) => {
+                    failed += 1;
+                    None
+                }
+            };
+            let _ = tx.send(FetchEvent::Progress {
+                done: idx + 1,
+                total,
+                pkg,
+                versions,
+            });
         }
-        let _ = tx.send(FetchBatchOutcome { updates, failed });
+        let _ = tx.send(FetchEvent::Done { updated, failed });
     });
 
-    schedule_refresh_poll(lua, Rc::new(RefCell::new(rx)))
+    schedule_refresh_poll(lua, Rc::new(RefCell::new(rx)), toast)
 }
 
 fn setup_inner(lua: &Lua) -> LuaResult<()> {
