@@ -7,6 +7,10 @@ use nvim_sdk::{nvim, plugin::Plugin};
 
 use crate::{
     CratesPlugin,
+    completion::{
+        CompletionKind, detect_completion, feature_candidates, option_candidates,
+        version_candidates,
+    },
     config::keys,
     index::{self, CrateVersionInfo, UpgradeKind, classify_upgrade, latest_version},
     workspace::{DeclaredDep, WorkspaceInfo, load_workspace},
@@ -212,6 +216,90 @@ fn goto_workspace_dep(lua: &Lua) -> LuaResult<()> {
     nvim::api(lua)?.open_in_editor(lua, &target_path, target_line, Some(1))
 }
 
+fn complete_at_cursor(lua: &Lua) -> LuaResult<()> {
+    let settings = CratesPlugin::settings(lua);
+    if !settings.get(keys::ENABLED) {
+        return Ok(());
+    }
+    let show_prerelease = settings.get(keys::SHOW_PRERELEASE);
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let name = api.buf_get_name(buf).unwrap_or_default();
+    if name.is_empty() || !index::is_cargo_toml(Path::new(&name)) {
+        return Ok(());
+    }
+    let pos = api.win_get_cursor(0)?;
+    let line = api
+        .buf_get_lines(buf, pos.row - 1, pos.row, false)
+        .ok()
+        .and_then(|mut v| v.pop())
+        .unwrap_or_default();
+    let col = usize::try_from(pos.col.max(0)).unwrap_or(0);
+    drop(api);
+
+    let Some(req) = detect_completion(&line, col) else {
+        return Ok(());
+    };
+
+    let items = match req.kind {
+        CompletionKind::OptionKey {
+            prefix,
+            existing_keys,
+            has_workspace,
+        } => option_candidates(&prefix, &existing_keys, has_workspace),
+        CompletionKind::Version {
+            alias,
+            package,
+            prefix,
+        } => {
+            let pkg = if package == alias {
+                let ws = load_workspace(Path::new(&name));
+                ws.workspace_deps
+                    .get(&alias)
+                    .map(|d| d.package.clone())
+                    .unwrap_or(package)
+            } else {
+                package
+            };
+            let versions = get_cached_versions(lua, &pkg);
+            version_candidates(&versions, &prefix, show_prerelease)
+        }
+        CompletionKind::Feature {
+            alias,
+            package,
+            declared_version,
+            prefix,
+            existing_features,
+        } => {
+            let (pkg, ver) = if declared_version.is_some() {
+                (package, declared_version)
+            } else {
+                let ws = load_workspace(Path::new(&name));
+                if let Some(rd) = ws.workspace_deps.get(&alias) {
+                    (rd.package.clone(), rd.version.clone())
+                } else {
+                    (package, None)
+                }
+            };
+            let versions = get_cached_versions(lua, &pkg);
+            feature_candidates(&versions, ver.as_deref(), &prefix, &existing_features)
+        }
+    };
+
+    if items.is_empty() {
+        return Ok(());
+    }
+
+    let mut matches = Vec::with_capacity(items.len());
+    for it in items {
+        let entry = lua.create_table_with_capacity(0, 2)?;
+        entry.set("word", it.word)?;
+        entry.set("menu", it.menu)?;
+        matches.push(entry);
+    }
+    nvim::api(lua)?.complete(req.start_col_1based, matches)
+}
+
 fn bind_buf_keymaps(lua: &Lua, buf: i64) -> LuaResult<()> {
     let api = nvim::api(lua)?;
     let map_opts = lua.create_table_with_capacity(0, 4)?;
@@ -224,6 +312,17 @@ fn bind_buf_keymaps(lua: &Lua, buf: i64) -> LuaResult<()> {
         "gd",
         lua.create_function(|lua, ()| goto_workspace_dep(lua))?,
         &map_opts,
+    )?;
+
+    let imap_opts = lua.create_table_with_capacity(0, 3)?;
+    imap_opts.set("buffer", buf)?;
+    imap_opts.set("silent", true)?;
+    imap_opts.set("desc", "Crates completion")?;
+    api.keymap_set(
+        "i",
+        "<C-Space>",
+        lua.create_function(|lua, ()| complete_at_cursor(lua))?,
+        &imap_opts,
     )
 }
 
@@ -263,6 +362,15 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     for event in ["BufEnter", "BufWritePost"] {
         api.create_autocmd(event, &opts)?;
     }
+
+    let comp_opts = lua.create_table_with_capacity(0, 3)?;
+    comp_opts.set("group", augroup)?;
+    comp_opts.set("pattern", "Cargo.toml")?;
+    comp_opts.set(
+        "callback",
+        lua.create_function(|lua, ()| complete_at_cursor(lua))?,
+    )?;
+    api.create_autocmd("TextChangedI", &comp_opts)?;
 
     let bufs = api.list_bufs()?;
     drop(api);

@@ -2,6 +2,7 @@
 
 use std::{
     cmp::Ordering,
+    collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -78,6 +79,8 @@ pub struct CrateVersionInfo {
     pub vers: String,
     #[serde(default)]
     pub yanked: bool,
+    #[serde(default)]
+    pub features: BTreeMap<String, Vec<String>>,
 }
 
 /// Classification of an installed/declared version against the newest available version.
@@ -224,18 +227,22 @@ mod tests {
             CrateVersionInfo {
                 vers: "1.0.10".into(),
                 yanked: false,
+                features: BTreeMap::new(),
             },
             CrateVersionInfo {
                 vers: "1.1.0".into(),
                 yanked: false,
+                features: BTreeMap::new(),
             },
             CrateVersionInfo {
                 vers: "2.0.0-alpha.1".into(),
                 yanked: false,
+                features: BTreeMap::new(),
             },
             CrateVersionInfo {
                 vers: "0.9.0".into(),
                 yanked: true,
+                features: BTreeMap::new(),
             },
         ];
         assert_eq!(latest_version(&versions, false).as_deref(), Some("1.1.0"));

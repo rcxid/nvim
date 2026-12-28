@@ -120,6 +120,7 @@ pub struct NvimApi {
     fn_getmousepos: LuaFunction,
     fn_strdisplaywidth: LuaFunction,
     fn_strcharpart: LuaFunction,
+    fn_complete: LuaFunction,
     diagnostic_count: LuaFunction,
     diagnostic_err_key: i64,
     diagnostic_warn_key: i64,
@@ -217,6 +218,7 @@ impl NvimApi {
             fn_getmousepos: vfn.get("getmousepos")?,
             fn_strdisplaywidth: vfn.get("strdisplaywidth")?,
             fn_strcharpart: vfn.get("strcharpart")?,
+            fn_complete: vfn.get("complete")?,
             diagnostic_count: diagnostic.get("count")?,
             diagnostic_err_key: severity.get("ERROR").unwrap_or(1),
             diagnostic_warn_key: severity.get("WARN").unwrap_or(2),
@@ -597,6 +599,10 @@ impl NvimApi {
 
     pub fn keytrans(&self, raw: &LuaString) -> LuaResult<String> {
         self.fn_keytrans.call(raw)
+    }
+
+    pub fn complete(&self, startcol: i64, matches: Vec<LuaTable>) -> LuaResult<()> {
+        self.fn_complete.call((startcol, matches))
     }
 
     pub fn v_count(&self) -> LuaResult<i64> {

@@ -1,5 +1,6 @@
 //! Workspace-aware `Cargo.toml` version hints and navigation plugin for `nvim_core`.
 
+pub mod completion;
 pub mod config;
 pub mod index;
 pub mod ui;
