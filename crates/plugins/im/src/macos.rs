@@ -62,8 +62,14 @@ mod platform {
             length: CFIndex,
             encoding: CFStringEncoding,
         ) -> CFIndex;
+        fn CFRunLoopRunInMode(
+            mode: CFStringRef,
+            seconds: f64,
+            return_after_source_handled: bool,
+        ) -> i32;
 
         static kCFBooleanTrue: CFBooleanRef;
+        static kCFRunLoopDefaultMode: CFStringRef;
         static kCFTypeDictionaryKeyCallBacks: c_void;
         static kCFTypeDictionaryValueCallBacks: c_void;
     }
@@ -135,7 +141,15 @@ mod platform {
         unsafe { cf_string_to_rust(val) }
     }
 
+    fn pump_run_loop(seconds: f64) {
+        unsafe {
+            let _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
+        }
+    }
+
     pub fn current_source_id() -> Option<String> {
+        // Flush pending HIToolbox/TIS IPC messages so the returned source is not stale.
+        pump_run_loop(0.0);
         let current = CfOwned(unsafe { TISCopyCurrentKeyboardInputSource() });
         if current.0.is_null() {
             return None;
@@ -215,7 +229,9 @@ mod platform {
             return false;
         }
         let _ = unsafe { kCFBooleanTrue };
-        unsafe { TISSelectInputSource(src) == 0 }
+        let status = unsafe { TISSelectInputSource(src) };
+        pump_run_loop(0.0);
+        status == 0
     }
 }
 

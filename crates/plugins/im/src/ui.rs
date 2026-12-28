@@ -9,17 +9,11 @@ use crate::{ImPlugin, macos};
 #[derive(Default)]
 struct ImState {
     setup_done: bool,
-    enabled_override: Option<bool>,
     cached_default_im: Option<String>,
     saved_insert_im: Option<String>,
 }
 
 fn is_enabled(lua: &Lua) -> bool {
-    if let Ok(st) = nvim::state_ref::<ImState>(lua) {
-        if let Some(flag) = st.enabled_override {
-            return flag;
-        }
-    }
     ImPlugin::settings(lua).get(crate::keys::ENABLED)
 }
 
@@ -45,21 +39,16 @@ fn switch_to_default(lua: &Lua, record_previous: bool) {
     let Some(default_id) = resolved_default_im(lua) else {
         return;
     };
-    let current = macos::current_source_id();
     if record_previous && ImPlugin::settings(lua).get(crate::keys::RESTORE_ON_INSERT) {
-        if let Some(cur) = &current {
+        if let Some(cur) = macos::current_source_id() {
             if let Ok(mut st) = nvim::state_mut::<ImState>(lua) {
-                st.saved_insert_im = if cur != &default_id {
-                    Some(cur.clone())
-                } else {
-                    None
-                };
+                st.saved_insert_im = if cur != default_id { Some(cur) } else { None };
             }
         }
     }
-    if current.as_deref() != Some(default_id.as_str()) {
-        let _ = macos::select_source_by_id(&default_id);
-    }
+    // Always invoke TISSelectInputSource rather than trusting a potentially stale
+    // cached value from TISCopyCurrentKeyboardInputSource in terminal processes.
+    let _ = macos::select_source_by_id(&default_id);
 }
 
 fn restore_insert_im(lua: &Lua) {
@@ -76,7 +65,7 @@ fn restore_insert_im(lua: &Lua) {
 
 pub fn cmd_toggle(lua: &Lua) -> LuaResult<()> {
     let next = !is_enabled(lua);
-    nvim::state_mut::<ImState>(lua)?.enabled_override = Some(next);
+    ImPlugin::settings(lua).set(crate::keys::ENABLED, next, true)?;
     let label = if next { "enabled" } else { "disabled" };
     Toast::info(lua, &format!("Auto input source switch {label}"))
 }
@@ -140,7 +129,9 @@ pub fn setup_inner(lua: &Lua) -> LuaResult<()> {
             Ok(())
         })?,
     )?;
-    api.create_autocmd("FocusGained", &focus_opts)?;
+    for event in ["VimEnter", "FocusGained"] {
+        api.create_autocmd(event, &focus_opts)?;
+    }
 
     let enter_opts = lua.create_table_with_capacity(0, 2)?;
     enter_opts.set("group", group)?;
