@@ -14,6 +14,7 @@ nvim_agent = { workspace = true }
 nvim_autopairs = { workspace = true }
 nvim_comment = { workspace = true }
 nvim_core_types = { workspace = true }
+nvim_crates = { workspace = true }
 nvim_dock = { workspace = true }
 nvim_finder = { workspace = true }
 nvim_git = { workspace = true }

@@ -21,6 +21,7 @@ nvim_agent = { path = "crates/plugins/agent" }
 nvim_autopairs = { path = "crates/plugins/autopairs" }
 nvim_comment = { path = "crates/plugins/comment" }
 nvim_core_types = { path = "crates/core" }
+nvim_crates = { path = "crates/plugins/crates" }
 nvim_dock = { path = "crates/plugins/dock" }
 nvim_finder = { path = "crates/plugins/finder" }
 nvim_git = { path = "crates/plugins/git" }

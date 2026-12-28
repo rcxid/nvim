@@ -9,6 +9,7 @@ const MODULES: &[ModuleEntry] = &[
     ModuleEntry::of::<nvim_agent::AgentPlugin>(),
     ModuleEntry::of::<nvim_autopairs::AutopairsPlugin>(),
     ModuleEntry::of::<nvim_comment::CommentPlugin>(),
+    ModuleEntry::of::<nvim_crates::CratesPlugin>(),
     ModuleEntry::of::<debug::DebugPlugin>(),
     ModuleEntry::of::<nvim_dock::DockPlugin>(),
     ModuleEntry::of::<nvim_finder::FinderPlugin>(),

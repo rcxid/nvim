@@ -309,6 +309,7 @@ dependencies = [
  "nvim_autopairs",
  "nvim_comment",
  "nvim_core_types",
+ "nvim_crates",
  "nvim_dock",
  "nvim_finder",
  "nvim_git",
@@ -327,6 +328,18 @@ dependencies = [
 name = "nvim_core_types"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "nvim_crates"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
  "serde",
  "serde_json",
  "toml",

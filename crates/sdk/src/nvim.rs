@@ -307,6 +307,22 @@ impl NvimApi {
         self.buf_set_extmark.call((buf, ns, line, col_start, opts))
     }
 
+    pub fn buf_set_extmark_eol(
+        &self,
+        lua: &Lua,
+        buf: i64,
+        ns: i64,
+        line: i64,
+        text: &str,
+        hl_group: &str,
+    ) -> LuaResult<i64> {
+        let opts = lua.create_table_with_capacity(0, 2)?;
+        let virt = lua.create_sequence_from([vec![text.to_string(), hl_group.to_string()]])?;
+        opts.set("virt_text", virt)?;
+        opts.set("virt_text_pos", "eol")?;
+        self.buf_set_extmark.call((buf, ns, line, 0, opts))
+    }
+
     pub fn create_namespace(&self, name: &str) -> LuaResult<i64> {
         self.create_namespace.call(name)
     }

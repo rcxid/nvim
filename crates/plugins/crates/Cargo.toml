@@ -1,0 +1,12 @@
+[package]
+name = "nvim_crates"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mlua = { workspace = true }
+nvim_core_types = { workspace = true }
+nvim_sdk = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
