@@ -7,3 +7,4 @@ edition.workspace = true
 mlua = { workspace = true }
 nvim_core_types = { workspace = true }
 nvim_sdk = { workspace = true }
+nvim_ui = { workspace = true }

@@ -325,6 +325,23 @@ impl NvimApi {
         self.buf_set_extmark.call((buf, ns, line, 0, opts))
     }
 
+    pub fn buf_set_sign_extmark(
+        &self,
+        lua: &Lua,
+        buf: i64,
+        ns: i64,
+        line: i64,
+        sign_text: &str,
+        sign_hl_group: &str,
+        priority: i64,
+    ) -> LuaResult<i64> {
+        let opts = lua.create_table_with_capacity(0, 3)?;
+        opts.set("sign_text", sign_text)?;
+        opts.set("sign_hl_group", sign_hl_group)?;
+        opts.set("priority", priority)?;
+        self.buf_set_extmark.call((buf, ns, line, 0, opts))
+    }
+
     pub fn create_namespace(&self, name: &str) -> LuaResult<i64> {
         self.create_namespace.call(name)
     }

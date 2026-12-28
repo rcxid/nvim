@@ -17,4 +17,5 @@ core.treesitter.setup()
 core.accel_jk.setup()
 core.autopairs.setup()
 core.crates.setup()
+core.git.setup()
 

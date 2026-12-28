@@ -126,7 +126,7 @@ pub fn parse_porcelain_z(repo_root: &Path, raw: &str) -> HashMap<String, GitStat
     map
 }
 
-fn find_repo_root(dir: &str) -> Option<PathBuf> {
+pub(crate) fn find_repo_root(dir: &str) -> Option<PathBuf> {
     let output = Command::new("git")
         .arg("-C")
         .arg(dir)
