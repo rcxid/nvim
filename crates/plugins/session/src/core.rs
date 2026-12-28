@@ -11,6 +11,85 @@ pub struct SessionMeta {
     pub buffer_count: i64,
 }
 
+/// Default number of session rows displayed per page in the session picker.
+pub const SESSION_PAGE_SIZE: usize = 10;
+
+/// Half-open item range `[start, end)` for a clamped 0-based page index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageRange {
+    pub page: usize,
+    pub total_pages: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Compute a clamped 0-based page range for `total_items` split by `page_size`.
+pub fn paginate(total_items: usize, page: usize, page_size: usize) -> PageRange {
+    let size = page_size.max(1);
+    let total_pages = if total_items == 0 {
+        1
+    } else {
+        total_items.div_ceil(size)
+    };
+    let clamped_page = page.min(total_pages - 1);
+    let start = clamped_page.saturating_mul(size).min(total_items);
+    let end = start.saturating_add(size).min(total_items);
+    PageRange {
+        page: clamped_page,
+        total_pages,
+        start,
+        end,
+    }
+}
+
+/// Clamp a 0-based cursor row inside the current page length.
+pub fn clamp_cursor(cursor: usize, page_len: usize) -> usize {
+    if page_len == 0 {
+        0
+    } else {
+        cursor.min(page_len - 1)
+    }
+}
+
+/// Truncate `text` to at most `max_chars` characters, appending `…` when truncated.
+pub fn truncate_ellipsis(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let char_count = text.chars().count();
+    if char_count <= max_chars {
+        return text.to_string();
+    }
+    if max_chars == 1 {
+        return "…".to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars().take(max_chars - 1) {
+        out.push(ch);
+    }
+    out.push('…');
+    out
+}
+
+/// Format a Unix timestamp delta as a compact relative age label (e.g. `5m`, `3h`, `2d`).
+pub fn format_relative_age(updated_at: u64, now: u64) -> String {
+    if updated_at == 0 || updated_at > now {
+        return String::new();
+    }
+    let diff = now - updated_at;
+    if diff < 60 {
+        "now".to_string()
+    } else if diff < 3600 {
+        format!("{}m", diff / 60)
+    } else if diff < 86_400 {
+        format!("{}h", diff / 3600)
+    } else if diff < 86_400 * 30 {
+        format!("{}d", diff / 86_400)
+    } else {
+        format!("{}mo", diff / (86_400 * 30))
+    }
+}
+
 /// Normalize a working directory path consistently across macOS, Linux, and Windows.
 fn normalize_dir(dir: &str) -> String {
     let mut s = dir.trim().replace('\\', "/");
@@ -152,5 +231,49 @@ mod tests {
         assert_eq!(display_name_from_cwd("/Users/vision/code/nvim/"), "nvim");
         let vim = "let SessionLoad = 1\ncd ~/code/my\\ app\nedit init.lua\n";
         assert_eq!(extract_cwd_from_vim(vim).as_deref(), Some("~/code/my app"));
+    }
+
+    #[test]
+    fn paginate_computes_ranges_and_clamps_page() {
+        let empty = paginate(0, 3, 10);
+        assert_eq!(empty.page, 0);
+        assert_eq!(empty.total_pages, 1);
+        assert_eq!(empty.start, 0);
+        assert_eq!(empty.end, 0);
+
+        let p0 = paginate(25, 0, 10);
+        assert_eq!(p0.page, 0);
+        assert_eq!(p0.total_pages, 3);
+        assert_eq!(p0.start, 0);
+        assert_eq!(p0.end, 10);
+
+        let p2 = paginate(25, 99, 10);
+        assert_eq!(p2.page, 2);
+        assert_eq!(p2.total_pages, 3);
+        assert_eq!(p2.start, 20);
+        assert_eq!(p2.end, 25);
+
+        let exact = paginate(20, 1, 10);
+        assert_eq!(exact.page, 1);
+        assert_eq!(exact.total_pages, 2);
+        assert_eq!(exact.start, 10);
+        assert_eq!(exact.end, 20);
+    }
+
+    #[test]
+    fn clamp_cursor_and_formatting_helpers_work() {
+        assert_eq!(clamp_cursor(5, 0), 0);
+        assert_eq!(clamp_cursor(5, 3), 2);
+        assert_eq!(clamp_cursor(1, 5), 1);
+
+        assert_eq!(truncate_ellipsis("short", 10), "short");
+        assert_eq!(truncate_ellipsis("abcdefghij", 6), "abcde…");
+        assert_eq!(truncate_ellipsis("abc", 1), "…");
+        assert_eq!(truncate_ellipsis("abc", 0), "");
+
+        assert_eq!(format_relative_age(1000, 1020), "now");
+        assert_eq!(format_relative_age(1000, 1300), "5m");
+        assert_eq!(format_relative_age(1000, 8200), "2h");
+        assert_eq!(format_relative_age(0, 1000), "");
     }
 }
