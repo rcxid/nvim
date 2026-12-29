@@ -12,6 +12,7 @@ mlua = { workspace = true }
 nvim_accel_jk = { workspace = true }
 nvim_agent = { workspace = true }
 nvim_autopairs = { workspace = true }
+nvim_color = { workspace = true }
 nvim_comment = { workspace = true }
 nvim_core_types = { workspace = true }
 nvim_crates = { workspace = true }

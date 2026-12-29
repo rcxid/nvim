@@ -291,6 +291,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvim_color"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
+ "nvim_ui",
+]
+
+[[package]]
 name = "nvim_comment"
 version = "0.1.0"
 dependencies = [
@@ -307,6 +317,7 @@ dependencies = [
  "nvim_accel_jk",
  "nvim_agent",
  "nvim_autopairs",
+ "nvim_color",
  "nvim_comment",
  "nvim_core_types",
  "nvim_crates",

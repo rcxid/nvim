@@ -20,4 +20,5 @@ core.crates.setup()
 core.git.setup()
 core.im.setup()
 core.indent_line.setup()
+core.color.setup()
 

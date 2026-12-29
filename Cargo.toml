@@ -19,6 +19,7 @@ mlua = { version = "0.12.3", features = ["luajit", "module"] }
 nvim_accel_jk = { path = "crates/plugins/accel_jk" }
 nvim_agent = { path = "crates/plugins/agent" }
 nvim_autopairs = { path = "crates/plugins/autopairs" }
+nvim_color = { path = "crates/plugins/color" }
 nvim_comment = { path = "crates/plugins/comment" }
 nvim_core_types = { path = "crates/core" }
 nvim_crates = { path = "crates/plugins/crates" }
