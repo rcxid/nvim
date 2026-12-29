@@ -1,5 +1,7 @@
 //! Schema-driven dual-pane Settings UI implemented in Rust via `crate::nvim::NvimApi`.
 
+use std::collections::HashSet;
+
 use mlua::prelude::*;
 use nvim_core_types::{
     render::{Span, StyledLine},
@@ -29,6 +31,8 @@ enum Entry {
 struct SettingsUiState {
     view: Option<MountedView>,
     entries: Vec<Option<Entry>>,
+    filter: String,
+    collapsed: HashSet<String>,
     closing: bool,
 }
 
@@ -37,9 +41,22 @@ impl Default for SettingsUiState {
         Self {
             view: None,
             entries: Vec::new(),
+            filter: String::new(),
+            collapsed: HashSet::new(),
             closing: false,
         }
     }
+}
+
+fn item_matches_filter(spec: &PluginSpec, item: &SettingItem, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    spec.name.to_lowercase().contains(query_lower)
+        || spec.id.to_lowercase().contains(query_lower)
+        || item.label.to_lowercase().contains(query_lower)
+        || item.key.to_lowercase().contains(query_lower)
+        || item.description.to_lowercase().contains(query_lower)
 }
 
 fn compute_area(lua: &Lua) -> LuaResult<WinRect> {
@@ -263,7 +280,7 @@ fn render_right(lua: &Lua) -> LuaResult<()> {
     add_line("────────────────────────────────".into(), Some("Comment"));
     add_line(format!("Config: {}", config_path(lua)?), Some("Comment"));
     add_line(
-        "Keys:   Enter/e edit  r reset  q close".into(),
+        "Keys:   Enter/e edit/fold  / search  zM/zR fold  r reset  q close".into(),
         Some("Comment"),
     );
 
@@ -285,18 +302,58 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
 
     let schemas = collect_schemas(lua);
     let conflicts = detect_conflicts(lua)?;
+    let (filter_raw, collapsed) = {
+        let st = nvim::state_ref::<SettingsUiState>(lua)?;
+        (st.filter.clone(), st.collapsed.clone())
+    };
+    let query_lower = filter_raw.trim().to_lowercase();
+    let filtering = !query_lower.is_empty();
 
     let mut lines: Vec<StyledLine> = Vec::new();
     let mut entries: Vec<Option<Entry>> = Vec::new();
 
-    for (s_idx, spec) in schemas.iter().enumerate() {
-        lines.push(StyledLine::styled(format!("▾ {}", spec.name), "Title"));
+    if filtering {
+        lines.push(
+            StyledLine::styled("Filter: ", "Comment")
+                .push_styled(filter_raw.trim().to_string(), "Search"),
+        );
+        entries.push(None);
+    }
+
+    let mut rendered_groups = 0usize;
+    for spec in &schemas {
+        let visible_items: Vec<&SettingItem> = spec
+            .settings
+            .iter()
+            .filter(|item| {
+                nvim_sdk::settings::is_visible(lua, &spec.id, &item.key)
+                    && item_matches_filter(spec, item, &query_lower)
+            })
+            .collect();
+        if filtering && visible_items.is_empty() {
+            continue;
+        }
+        if rendered_groups > 0 {
+            lines.push(StyledLine::empty());
+            entries.push(None);
+        }
+        rendered_groups += 1;
+
+        let is_collapsed = !filtering && collapsed.contains(&spec.id);
+        let arrow = if is_collapsed { "▸" } else { "▾" };
+        let header_text = if is_collapsed {
+            format!("{arrow} {} ({})", spec.name, visible_items.len())
+        } else {
+            format!("{arrow} {}", spec.name)
+        };
+        lines.push(StyledLine::styled(header_text, "Title"));
         entries.push(Some(Entry::Header { spec: spec.clone() }));
 
-        for item in &spec.settings {
-            if !nvim_sdk::settings::is_visible(lua, &spec.id, &item.key) {
-                continue;
-            }
+        if is_collapsed {
+            continue;
+        }
+
+        for item in visible_items {
             let value = setting_get(lua, &spec.id, &item.key)?;
             let modified = value != item.default;
             let val_str = format_value(&value, &item.kind);
@@ -344,15 +401,13 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
                 item: item.clone(),
             }));
         }
-
-        if s_idx + 1 < schemas.len() {
-            lines.push(StyledLine::empty());
-            entries.push(None);
-        }
     }
 
     if lines.is_empty() {
         lines.push(StyledLine::plain("No configurable plugins registered."));
+    } else if filtering && rendered_groups == 0 {
+        lines.push(StyledLine::styled("  No matching settings.", "Comment"));
+        entries.push(None);
     }
 
     let line_count = lines.len();
@@ -371,8 +426,56 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
     render_right(lua)
 }
 
+fn toggle_fold_current(lua: &Lua) -> LuaResult<()> {
+    let plugin_id = match current_entry(lua)? {
+        Some(Entry::Header { spec }) | Some(Entry::Item { spec, .. }) => spec.id,
+        None => return Ok(()),
+    };
+    {
+        let mut st = nvim::state_mut::<SettingsUiState>(lua)?;
+        if !st.collapsed.remove(&plugin_id) {
+            st.collapsed.insert(plugin_id);
+        }
+    }
+    render_left(lua, true)
+}
+
+fn fold_all(lua: &Lua, collapse: bool) -> LuaResult<()> {
+    let schemas = collect_schemas(lua);
+    {
+        let mut st = nvim::state_mut::<SettingsUiState>(lua)?;
+        st.collapsed.clear();
+        if collapse {
+            for spec in schemas {
+                st.collapsed.insert(spec.id);
+            }
+        }
+    }
+    render_left(lua, false)
+}
+
+fn search_inner(lua: &Lua) -> LuaResult<()> {
+    let current = nvim::state_ref::<SettingsUiState>(lua)?.filter.clone();
+    let cb = lua.create_function(|lua, query: String| {
+        nvim::state_mut::<SettingsUiState>(lua)?.filter = query;
+        render_left(lua, false)
+    })?;
+    let _ = Input::prompt(
+        lua,
+        InputOpts::default()
+            .with_title("Filter settings (empty clears)")
+            .with_default(current),
+        cb,
+    )?;
+    Ok(())
+}
+
 fn edit_current_inner(lua: &Lua) -> LuaResult<()> {
-    let Some(Entry::Item { spec, item }) = current_entry(lua)? else {
+    let entry = current_entry(lua)?;
+    if matches!(entry, Some(Entry::Header { .. })) {
+        return toggle_fold_current(lua);
+    }
+    let Some(Entry::Item { spec, item }) = entry else {
         return Ok(());
     };
     let current = setting_get(lua, &spec.id, &item.key)?;
@@ -605,7 +708,42 @@ fn open_inner(lua: &Lua) -> LuaResult<()> {
             lua,
             "n",
             "<Esc>",
-            lua.create_function(|lua, ()| close_inner(lua))?,
+            lua.create_function(|lua, ()| {
+                let has_filter = !nvim::state_ref::<SettingsUiState>(lua)?
+                    .filter
+                    .trim()
+                    .is_empty();
+                if has_filter {
+                    nvim::state_mut::<SettingsUiState>(lua)?.filter.clear();
+                    render_left(lua, false)
+                } else {
+                    close_inner(lua)
+                }
+            })?,
+        )?;
+        menu.bind_keymap(
+            lua,
+            "n",
+            "/",
+            lua.create_function(|lua, ()| search_inner(lua))?,
+        )?;
+        menu.bind_keymap(
+            lua,
+            "n",
+            "za",
+            lua.create_function(|lua, ()| toggle_fold_current(lua))?,
+        )?;
+        menu.bind_keymap(
+            lua,
+            "n",
+            "zM",
+            lua.create_function(|lua, ()| fold_all(lua, true))?,
+        )?;
+        menu.bind_keymap(
+            lua,
+            "n",
+            "zR",
+            lua.create_function(|lua, ()| fold_all(lua, false))?,
         )?;
         menu.bind_keymap(
             lua,
