@@ -6,7 +6,10 @@ pub mod ui;
 
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
-use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
+use nvim_core_types::{
+    dock::{DockItemKind, DockItemSpec},
+    settings::PluginSpec,
+};
 use nvim_sdk::plugin::Plugin;
 
 pub struct DockPlugin;
@@ -32,5 +35,26 @@ impl Plugin for DockPlugin {
             DockItemSpec::info("cursor", "", "cursor"),
             DockItemSpec::info("memory", "󰍛", "MEM"),
         ]
+    }
+
+    fn post_register(lua: &Lua) -> LuaResult<()> {
+        let items = nvim_sdk::dock::items(lua)?;
+        let action_ids: Vec<String> = items
+            .iter()
+            .filter(|it| it.kind == DockItemKind::Action)
+            .map(|it| it.id.to_string())
+            .collect();
+        let info_ids: Vec<String> = items
+            .iter()
+            .filter(|it| it.kind == DockItemKind::Info)
+            .map(|it| it.id.to_string())
+            .collect();
+        for key in [keys::LEFT_ITEMS.key, keys::RIGHT_ITEMS.key] {
+            nvim_sdk::settings::register_options(lua, Self::NAME, key, action_ids.clone())?;
+        }
+        for key in [keys::INFO_LEFT_ITEMS.key, keys::INFO_RIGHT_ITEMS.key] {
+            nvim_sdk::settings::register_options(lua, Self::NAME, key, info_ids.clone())?;
+        }
+        Ok(())
     }
 }

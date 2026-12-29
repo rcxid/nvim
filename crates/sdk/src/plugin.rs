@@ -117,6 +117,11 @@ pub trait Plugin {
         Vec::new()
     }
 
+    /// Hook invoked after all modules have registered schemas, dock items, actions, and commands.
+    fn post_register(_lua: &Lua) -> LuaResult<()> {
+        Ok(())
+    }
+
     fn settings(lua: &Lua) -> crate::settings::PluginSettings<'_> {
         crate::settings::PluginSettings::new(lua, Self::NAME)
     }
@@ -131,6 +136,7 @@ pub struct ModuleEntry {
     pub actions: fn() -> Vec<ActionSpec>,
     pub commands: fn() -> Vec<CommandSpec>,
     pub visibility: fn() -> Vec<VisibilitySpec>,
+    pub post_register: fn(&Lua) -> LuaResult<()>,
 }
 
 impl ModuleEntry {
@@ -143,6 +149,7 @@ impl ModuleEntry {
             actions: P::actions,
             commands: P::commands,
             visibility: P::visibility,
+            post_register: P::post_register,
         }
     }
 }

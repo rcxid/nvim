@@ -38,43 +38,17 @@ fn register_schemas(lua: &Lua) -> LuaResult<()> {
     nvim_sdk::settings::register_schemas(lua, schemas)
 }
 
-fn register_dock(lua: &Lua) -> LuaResult<()> {
-    let dock_items: Vec<nvim_core_types::dock::DockItemSpec> = MODULES
+fn register_dock_items(lua: &Lua) -> LuaResult<()> {
+    let items: Vec<nvim_core_types::dock::DockItemSpec> = MODULES
         .iter()
         .flat_map(|entry| (entry.dock_items)())
         .collect();
-    let dock_action_ids: Vec<String> = dock_items
-        .iter()
-        .filter(|it| it.kind == nvim_core_types::dock::DockItemKind::Action)
-        .map(|it| it.id.to_string())
-        .collect();
-    let dock_info_ids: Vec<String> = dock_items
-        .iter()
-        .filter(|it| it.kind == nvim_core_types::dock::DockItemKind::Info)
-        .map(|it| it.id.to_string())
-        .collect();
-    nvim_sdk::dock::register_items(lua, dock_items)?;
-    for key in [
-        nvim_dock::keys::LEFT_ITEMS.key,
-        nvim_dock::keys::RIGHT_ITEMS.key,
-    ] {
-        nvim_sdk::settings::register_options(
-            lua,
-            nvim_dock::PLUGIN_ID,
-            key,
-            dock_action_ids.clone(),
-        )?;
-    }
-    for key in [
-        nvim_dock::keys::INFO_LEFT_ITEMS.key,
-        nvim_dock::keys::INFO_RIGHT_ITEMS.key,
-    ] {
-        nvim_sdk::settings::register_options(
-            lua,
-            nvim_dock::PLUGIN_ID,
-            key,
-            dock_info_ids.clone(),
-        )?;
+    nvim_sdk::dock::register_items(lua, items)
+}
+
+fn run_post_register(lua: &Lua) -> LuaResult<()> {
+    for entry in MODULES {
+        (entry.post_register)(lua)?;
     }
     Ok(())
 }
@@ -163,9 +137,10 @@ fn build_exports(lua: &Lua) -> LuaResult<LuaTable> {
 #[mlua::lua_module]
 fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
     register_schemas(lua)?;
-    register_dock(lua)?;
+    register_dock_items(lua)?;
     register_visibility_rules(lua)?;
     register_actions(lua)?;
     register_commands(lua)?;
+    run_post_register(lua)?;
     build_exports(lua)
 }
