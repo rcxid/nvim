@@ -12,6 +12,9 @@ pub mod keys {
     pub const ENABLE_GUTTER: SettingKey<bool> = SettingKey::new("enable_gutter");
     pub const NEXT_HUNK: SettingKey<Vec<String>> = SettingKey::new("next_hunk");
     pub const PREV_HUNK: SettingKey<Vec<String>> = SettingKey::new("prev_hunk");
+    pub const PREVIEW_HUNK: SettingKey<Vec<String>> = SettingKey::new("preview_hunk");
+    pub const STAGE_HUNK: SettingKey<Vec<String>> = SettingKey::new("stage_hunk");
+    pub const RESET_HUNK: SettingKey<Vec<String>> = SettingKey::new("reset_hunk");
 }
 
 /// Returns the settings schema declared by the `git` plugin.
@@ -45,6 +48,35 @@ pub fn plugin_spec() -> PluginSpec {
                 },
                 default: SettingValue::StringList(vec!["[c".into()]),
             },
+            SettingItem {
+                key: keys::PREVIEW_HUNK.key.into(),
+                label: "Preview hunk".into(),
+                description: "Preview the diff of the hunk under the cursor in a floating window."
+                    .into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>gp".into()]),
+            },
+            SettingItem {
+                key: keys::STAGE_HUNK.key.into(),
+                label: "Stage hunk".into(),
+                description: "Stage the hunk under the cursor into the Git index.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>gs".into()]),
+            },
+            SettingItem {
+                key: keys::RESET_HUNK.key.into(),
+                label: "Reset hunk".into(),
+                description: "Reset the hunk under the cursor in the buffer (undoable with u)."
+                    .into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>gr".into()]),
+            },
         ],
     }
 }
@@ -58,6 +90,16 @@ mod tests {
         let spec = plugin_spec();
         assert_eq!(spec.id, "git");
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, vec!["enable_gutter", "next_hunk", "prev_hunk"]);
+        assert_eq!(
+            keys,
+            vec![
+                "enable_gutter",
+                "next_hunk",
+                "prev_hunk",
+                "preview_hunk",
+                "stage_hunk",
+                "reset_hunk"
+            ]
+        );
     }
 }

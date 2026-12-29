@@ -3,11 +3,19 @@
 use std::{collections::HashMap, path::Path};
 
 use mlua::prelude::*;
+use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
-use nvim_ui::components::Toast;
+use nvim_ui::{
+    components::{Popup, PopupOpts, Toast, viewport_rect},
+    layout::WinRect,
+    renderer::PaneView,
+};
 
 use crate::{
     GitPlugin,
+    actions::{
+        apply_patch_cached, build_hunk_patch, compute_reset_range, hunk_at_line, resolve_repo_file,
+    },
     diff::{Hunk, HunkKind, diff_buffer_against_head},
 };
 
@@ -197,6 +205,132 @@ pub fn next_hunk(lua: &Lua) -> LuaResult<()> {
 
 pub fn prev_hunk(lua: &Lua) -> LuaResult<()> {
     jump_hunk(lua, false)
+}
+
+fn current_hunk(lua: &Lua) -> LuaResult<Option<Hunk>> {
+    let api = nvim::api(lua)?;
+    let win = api.get_current_win()?;
+    let cur_row = usize::try_from(api.win_get_cursor(win)?.row)
+        .unwrap_or(1)
+        .max(1);
+    drop(api);
+    let hunks = ensure_hunks_for_current(lua)?;
+    Ok(hunk_at_line(&hunks, cur_row).cloned())
+}
+
+pub fn preview_hunk(lua: &Lua) -> LuaResult<()> {
+    let Some(hunk) = current_hunk(lua)? else {
+        return Toast::info(lua, "No git hunk under cursor");
+    };
+
+    let mut lines = Vec::with_capacity(hunk.removed.len() + hunk.added.len() + 1);
+    for removed in &hunk.removed {
+        lines.push(StyledLine::styled(format!("-{removed}"), "DiagnosticError"));
+    }
+    for added in &hunk.added {
+        lines.push(StyledLine::styled(format!("+{added}"), "DiagnosticOk"));
+    }
+    if lines.is_empty() {
+        lines.push(StyledLine::plain("(empty hunk)"));
+    }
+
+    let vp = viewport_rect(lua)?;
+    let max_line_len = lines
+        .iter()
+        .flat_map(StyledLine::spans)
+        .map(|s| s.text.chars().count())
+        .max()
+        .unwrap_or(24);
+    let width = i64::try_from(max_line_len + 2)
+        .unwrap_or(72)
+        .clamp(32, (vp.width - 4).max(32));
+    let height = i64::try_from(lines.len())
+        .unwrap_or(1)
+        .clamp(1, (vp.height - 6).max(3));
+    let rect = WinRect {
+        row: ((vp.height - height) / 2).max(1),
+        col: ((vp.width - width) / 2).max(0),
+        width,
+        height,
+    };
+
+    let title = format!("Hunk +{}/-{}", hunk.added.len(), hunk.removed.len());
+    let mut opts = PopupOpts::default().with_title(title).focus(true);
+    opts.namespace = "nvim_core_git_preview";
+    let popup = Popup::open(lua, rect, opts)?;
+    popup.set_view(lua, &PaneView::from_lines(lines))?;
+
+    for lhs in ["q", "<Esc>"] {
+        let p = popup.clone();
+        popup.bind_keymap(
+            lua,
+            "n",
+            lhs,
+            lua.create_function(move |lua, ()| p.close(lua))?,
+        )?;
+    }
+    let api = nvim::api(lua)?;
+    let group = api.create_augroup(lua, "NvimCoreGitPreview", true)?;
+    let leave_opts = lua.create_table_with_capacity(0, 4)?;
+    leave_opts.set("group", group)?;
+    leave_opts.set("buffer", popup.buf)?;
+    leave_opts.set("once", true)?;
+    let p_leave = popup;
+    leave_opts.set(
+        "callback",
+        lua.create_function(move |lua, ()| p_leave.close(lua))?,
+    )?;
+    api.create_autocmd("BufLeave", &leave_opts)?;
+    Ok(())
+}
+
+fn apply_current_hunk_index(lua: &Lua, reverse: bool) -> LuaResult<()> {
+    let Some(hunk) = current_hunk(lua)? else {
+        return Toast::info(lua, "No git hunk under cursor");
+    };
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let name = api.buf_get_name(buf)?;
+    drop(api);
+
+    let Some(repo_file) = resolve_repo_file(Path::new(&name)) else {
+        return Toast::warn(lua, "File is not inside a Git repository");
+    };
+    let patch = build_hunk_patch(&repo_file.rel_path, &hunk);
+    match apply_patch_cached(&repo_file.repo_root, &patch, reverse) {
+        Ok(()) => {
+            let _ = refresh_buf(lua, buf);
+            let msg = if reverse {
+                "Hunk unstaged"
+            } else {
+                "Hunk staged"
+            };
+            Toast::success(lua, msg)
+        }
+        Err(err) => Toast::error(lua, &format!("Git patch failed: {err}")),
+    }
+}
+
+pub fn stage_hunk(lua: &Lua) -> LuaResult<()> {
+    apply_current_hunk_index(lua, false)
+}
+
+pub fn unstage_hunk(lua: &Lua) -> LuaResult<()> {
+    apply_current_hunk_index(lua, true)
+}
+
+pub fn reset_hunk(lua: &Lua) -> LuaResult<()> {
+    let Some(hunk) = current_hunk(lua)? else {
+        return Toast::info(lua, "No git hunk under cursor");
+    };
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let total = usize::try_from(api.buf_line_count(buf)?.max(0)).unwrap_or(0);
+    let range = compute_reset_range(&hunk, total);
+    api.buf_set_lines(buf, range.start_row0, range.end_row0, false, range.lines)?;
+    drop(api);
+    let _ = refresh_buf(lua, buf);
+    Toast::success(lua, "Hunk reset (undo with u)")
 }
 
 pub fn toggle_gutter(lua: &Lua) -> LuaResult<()> {

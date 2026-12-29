@@ -1,5 +1,6 @@
 //! Lightweight Git status, branch, signcolumn gutter, and hunk navigation plugin for `nvim_core`.
 
+pub mod actions;
 pub mod config;
 pub mod core;
 pub mod diff;
@@ -25,6 +26,9 @@ impl Plugin for GitPlugin {
         vec![
             ActionSpec::new(keys::NEXT_HUNK.key, ui::next_hunk),
             ActionSpec::new(keys::PREV_HUNK.key, ui::prev_hunk),
+            ActionSpec::new(keys::PREVIEW_HUNK.key, ui::preview_hunk),
+            ActionSpec::new(keys::STAGE_HUNK.key, ui::stage_hunk),
+            ActionSpec::new(keys::RESET_HUNK.key, ui::reset_hunk),
         ]
     }
 
@@ -44,6 +48,26 @@ impl Plugin for GitPlugin {
                 "NvimCoreGitPrevHunk",
                 "Jump to the previous git hunk",
                 |lua, _| ui::prev_hunk(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitPreviewHunk",
+                "Preview the git hunk under the cursor",
+                |lua, _| ui::preview_hunk(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitStageHunk",
+                "Stage the git hunk under the cursor",
+                |lua, _| ui::stage_hunk(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitUnstageHunk",
+                "Unstage the git hunk under the cursor",
+                |lua, _| ui::unstage_hunk(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitResetHunk",
+                "Reset the git hunk under the cursor",
+                |lua, _| ui::reset_hunk(lua),
             ),
         ]
     }
@@ -84,6 +108,22 @@ impl Plugin for GitPlugin {
         tbl.set(
             "prev_hunk",
             lua.create_function(|lua, ()| ui::prev_hunk(lua))?,
+        )?;
+        tbl.set(
+            "preview_hunk",
+            lua.create_function(|lua, ()| ui::preview_hunk(lua))?,
+        )?;
+        tbl.set(
+            "stage_hunk",
+            lua.create_function(|lua, ()| ui::stage_hunk(lua))?,
+        )?;
+        tbl.set(
+            "unstage_hunk",
+            lua.create_function(|lua, ()| ui::unstage_hunk(lua))?,
+        )?;
+        tbl.set(
+            "reset_hunk",
+            lua.create_function(|lua, ()| ui::reset_hunk(lua))?,
         )?;
         Ok(tbl)
     }
