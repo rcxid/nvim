@@ -20,6 +20,7 @@ pub mod keys {
     pub const STATUS_POPUP: SettingKey<Vec<String>> = SettingKey::new("status_popup");
     pub const BRANCHES_POPUP: SettingKey<Vec<String>> = SettingKey::new("branches_popup");
     pub const LOG_POPUP: SettingKey<Vec<String>> = SettingKey::new("log_popup");
+    pub const DIFFVIEW: SettingKey<Vec<String>> = SettingKey::new("diffview");
 }
 
 /// Returns the settings schema declared by the `git` plugin.
@@ -126,6 +127,15 @@ pub fn plugin_spec() -> PluginSpec {
                 },
                 default: SettingValue::StringList(vec!["<leader>gL".into()]),
             },
+            SettingItem {
+                key: keys::DIFFVIEW.key.into(),
+                label: "Diffview".into(),
+                description: "Toggle independent tabpage side-by-side Git diffview.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>gd".into()]),
+            },
         ],
     }
 }
@@ -153,6 +163,7 @@ mod tests {
                 "status_popup",
                 "branches_popup",
                 "log_popup",
+                "diffview",
             ]
         );
     }

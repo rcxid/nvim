@@ -5,6 +5,7 @@ pub mod blame;
 pub mod config;
 pub mod core;
 pub mod diff;
+pub mod diffview;
 pub mod panels;
 pub mod panels_core;
 pub mod ui;
@@ -36,6 +37,7 @@ impl Plugin for GitPlugin {
             ActionSpec::new(keys::STATUS_POPUP.key, panels::open_status),
             ActionSpec::new(keys::BRANCHES_POPUP.key, panels::open_branches),
             ActionSpec::new(keys::LOG_POPUP.key, panels::open_log),
+            ActionSpec::new(keys::DIFFVIEW.key, diffview::toggle),
         ]
     }
 
@@ -95,6 +97,16 @@ impl Plugin for GitPlugin {
                 "NvimCoreGitLog",
                 "Open interactive Git commit log popup",
                 |lua, _| panels::open_log(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitDiffview",
+                "Toggle side-by-side Git diffview tabpage",
+                |lua, _| diffview::toggle(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitDiffviewClose",
+                "Close Git diffview tabpage",
+                |lua, _| diffview::close(lua),
             ),
         ]
     }
