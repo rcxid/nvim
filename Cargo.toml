@@ -42,3 +42,17 @@ nvim_which_key = { path = "crates/plugins/which_key" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
+
+[profile.release]
+# 优化级别：0=无优化，1/2/3=逐级偏向运行速度，s=优先体积，z=极致体积（部分场景略慢）
+opt-level = "s"
+# 链接期优化（跨 crate 消除死代码与重复泛型）：false=关闭，thin=增量/编译快，true=全量/体积最小
+lto = true
+# 代码生成单元数：值越小优化和去重越充分（1=体积最小但编译最慢；默认 16=并行编译快）
+codegen-units = 1
+# 剥离调试/符号信息：none=不剥离，debuginfo=仅剥离调试段，symbols=剥离全部符号（体积骤降）
+strip = "symbols"
+# 可选但此处故意不开启：
+# panic = "abort"  # cdylib 被 mlua 加载时需保留 unwind，避免 Rust panic 直接导致 Neovim 闪退
+# debug = false    # release 默认已关闭；如需 perf/lldb 剖析可设为 true 或 "line-tables-only"
+# incremental = false  # release 默认关闭；开启可加快重复编译但略微增大体积
