@@ -25,7 +25,11 @@ pub fn plugin_spec() -> PluginSpec {
                 description:
                     "Active colorscheme (built-in or custom TOML in data/nvim_core/themes/).".into(),
                 kind: SettingKind::Enum {
-                    options: vec!["killer_queen".into(), "nvim_core".into()],
+                    options: vec![
+                        "killer_queen".into(),
+                        "nvim_core".into(),
+                        "jetbrains_dark".into(),
+                    ],
                 },
                 default: SettingValue::String("killer_queen".into()),
             },

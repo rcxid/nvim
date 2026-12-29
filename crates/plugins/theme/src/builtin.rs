@@ -215,9 +215,143 @@ pub fn nvim_core() -> ThemeSpec {
     }
 }
 
+/// Built-in `jetbrains_dark` colorscheme (ported from `artemevsevev/zed-theme-jetbrains`).
+pub fn jetbrains_dark() -> ThemeSpec {
+    let mut overrides = BTreeMap::new();
+    overrides.insert(
+        "CursorLineNr".into(),
+        HighlightStyle::fg(&Color::new("#a1a3ab")).with_bold(true),
+    );
+    overrides.insert(
+        "Search".into(),
+        HighlightStyle::fg_bg(&Color::new("#dfe1e5"), &Color::new("#2d543f")),
+    );
+    overrides.insert(
+        "MatchParen".into(),
+        HighlightStyle::fg_bg(&Color::new("#dfe1e5"), &Color::new("#373b39")).with_bold(true),
+    );
+    overrides.insert(
+        "PmenuSel".into(),
+        HighlightStyle::fg_bg(&Color::new("#dfe1e5"), &Color::new("#43454a")).with_bold(true),
+    );
+    overrides.insert(
+        "@type.builtin".into(),
+        HighlightStyle::fg(&Color::new("#cf8e6d")),
+    );
+    overrides.insert(
+        "@lsp.type.interface".into(),
+        HighlightStyle::fg(&Color::new("#8d91dc")),
+    );
+    overrides.insert(
+        "@lsp.type.enum".into(),
+        HighlightStyle::fg(&Color::new("#a6bb77")).with_italic(true),
+    );
+    overrides.insert(
+        "@lsp.type.enumMember".into(),
+        HighlightStyle::fg(&Color::new("#8cc8d4")).with_italic(true),
+    );
+    overrides.insert(
+        "@lsp.type.typeParameter".into(),
+        HighlightStyle::fg(&Color::new("#3cacac")),
+    );
+    overrides.insert(
+        "@punctuation.special".into(),
+        HighlightStyle::fg(&Color::new("#b3ae60")),
+    );
+    overrides.insert(
+        "@property".into(),
+        HighlightStyle::fg(&Color::new("#c77dbb")),
+    );
+    overrides.insert(
+        "@variable.member".into(),
+        HighlightStyle::fg(&Color::new("#c77dbb")),
+    );
+
+    ThemeSpec {
+        name: "jetbrains_dark".into(),
+        background: Background::Dark,
+        italic_comments: true,
+        bold_keywords: false,
+        palette: Palette {
+            bg: Color::new("#1e1f22"),
+            bg_alt: Color::new("#26282b"),
+            bg_float: Color::new("#26282b"),
+            bg_line: Color::new("#26282e"),
+            bg_sel: Color::new("#214283"),
+            bg_search: Color::new("#2d543f"),
+            border: Color::new("#393b41"),
+            fg: Color::new("#bcbec4"),
+            fg_dim: Color::new("#b0b1b3"),
+            fg_muted: Color::new("#4b5059"),
+            comment: Color::new("#727782"),
+            red: Color::new("#f27481"),
+            green: Color::new("#6aab73"),
+            yellow: Color::new("#d5b778"),
+            blue: Color::new("#56a8f5"),
+            purple: Color::new("#c77dbb"),
+            cyan: Color::new("#2aacb8"),
+            orange: Color::new("#cf8e6d"),
+            accent: Some(Color::new("#3474f0")),
+            float_border: Some(Color::new("#393b41")),
+            statusline_fg: Some(Color::new("#dfe1e5")),
+            statusline_bg: Some(Color::new("#26282b")),
+            tabline_bg: Some(Color::new("#26282b")),
+            search_fg: Some(Color::new("#dfe1e5")),
+            diff_add_bg: Some(Color::new("#294436")),
+            diff_change_bg: Some(Color::new("#373b39")),
+            diff_delete_bg: Some(Color::new("#45302b")),
+            diff_text_bg: Some(Color::new("#2d543f")),
+            indent_line: Some(Color::new("#393b40")),
+            keyword: Some(Color::new("#cf8e6d")),
+            string: Some(Color::new("#6aab73")),
+            constant: Some(Color::new("#2aacb8")),
+            identifier: Some(Color::new("#bcbec4")),
+            func: Some(Color::new("#56a8f5")),
+            func_call: Some(Color::new("#56a8f5")),
+            func_builtin: Some(Color::new("#56a8f5")),
+            type_name: Some(Color::new("#a6bb77")),
+            special: Some(Color::new("#56a8f5")),
+            delimiter: Some(Color::new("#bcbec4")),
+            bracket: Some(Color::new("#bcbec4")),
+            attribute: Some(Color::new("#b3ae60")),
+            operator: Some(Color::new("#bcbec4")),
+            variable: Some(Color::new("#bcbec4")),
+            var_builtin: Some(Color::new("#e59eae")),
+            member: Some(Color::new("#c77dbb")),
+            module: Some(Color::new("#bcbec4")),
+            label: Some(Color::new("#d5b778")),
+            preproc: Some(Color::new("#cf8e6d")),
+            macro_call: Some(Color::new("#b3ae60")),
+            tag: Some(Color::new("#d5b778")),
+            tag_attr: Some(Color::new("#bcbec4")),
+            url: Some(Color::new("#548af7")),
+            lifetime: Some(Color::new("#20999d")),
+            terminal: Some(vec![
+                Color::new("#878787"),
+                Color::new("#f27481"),
+                Color::new("#6bcc62"),
+                Color::new("#e0ce70"),
+                Color::new("#5594fa"),
+                Color::new("#c092fa"),
+                Color::new("#47ccbd"),
+                Color::new("#ced0d6"),
+                Color::new("#8c8e93"),
+                Color::new("#ff6b7a"),
+                Color::new("#67ff59"),
+                Color::new("#ffec1a"),
+                Color::new("#3399ff"),
+                Color::new("#d970ff"),
+                Color::new("#40ffe9"),
+                Color::new("#ffffff"),
+            ]),
+        },
+        overrides,
+    }
+}
+
 /// All built-in colorschemes bundled with `nvim_core`.
 pub fn builtin_themes() -> Vec<ThemeSpec> {
-    vec![killer_queen(), nvim_core()]
+    vec![killer_queen(), nvim_core(), jetbrains_dark()]
 }
 
 /// Look up a built-in theme by name.
