@@ -45,11 +45,38 @@ pub fn starts_with_tokens(full: &[String], prefix: &[String]) -> bool {
     full.len() >= prefix.len() && full[..prefix.len()] == *prefix
 }
 
+struct ParsedDesc<'a> {
+    plugin: Option<&'a str>,
+    body: &'a str,
+}
+
+/// Extract an optional `[PluginName]` prefix tag emitted by `nvim_sdk::settings`.
+fn split_desc(desc: &str) -> ParsedDesc<'_> {
+    let trimmed = desc.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            let tag = rest[..end].trim();
+            let body = rest[end + 1..].trim();
+            if !tag.is_empty() {
+                return ParsedDesc {
+                    plugin: Some(tag),
+                    body,
+                };
+            }
+        }
+    }
+    ParsedDesc {
+        plugin: None,
+        body: trimmed,
+    }
+}
+
 /// Aggregate all next-key hints matching `prefix_tokens`.
 pub fn collect_hints(mappings: &[RawMapping], prefix_tokens: &[String]) -> Vec<HintEntry> {
     struct Bucket {
         count: usize,
         leaf_desc: Option<String>,
+        plugins: Vec<String>,
     }
 
     let mut buckets: BTreeMap<String, Bucket> = BTreeMap::new();
@@ -60,16 +87,23 @@ pub fn collect_hints(mappings: &[RawMapping], prefix_tokens: &[String]) -> Vec<H
         }
         let next = tokens[prefix_tokens.len()].clone();
         let is_exact_leaf = tokens.len() == prefix_tokens.len() + 1;
+        let parsed = split_desc(&map.desc);
         let entry = buckets.entry(next).or_insert(Bucket {
             count: 0,
             leaf_desc: None,
+            plugins: Vec::new(),
         });
         entry.count += 1;
+        if let Some(tag) = parsed.plugin {
+            if !entry.plugins.iter().any(|p| p == tag) {
+                entry.plugins.push(tag.to_string());
+            }
+        }
         if is_exact_leaf {
-            let label = if map.desc.trim().is_empty() {
+            let label = if parsed.body.is_empty() {
                 "mapping".to_string()
             } else {
-                map.desc.trim().to_string()
+                parsed.body.to_string()
             };
             entry.leaf_desc = Some(label);
         }
@@ -87,9 +121,15 @@ pub fn collect_hints(mappings: &[RawMapping], prefix_tokens: &[String]) -> Vec<H
                     };
                 }
             }
+            let group_name = match bucket.plugins.as_slice() {
+                [] => "group".to_string(),
+                [only] => only.clone(),
+                [first, second] => format!("{first}/{second}"),
+                [first, rest @ ..] => format!("{first}+{}", rest.len()),
+            };
             HintEntry {
                 key,
-                label: format!("+group ({})", bucket.count),
+                label: format!("+{group_name} ({})", bucket.count),
                 is_group: true,
             }
         })
@@ -121,19 +161,19 @@ mod tests {
         let mappings = vec![
             RawMapping {
                 lhs: "<Space>ff".into(),
-                desc: "Find files".into(),
+                desc: "[Finder] Find files".into(),
             },
             RawMapping {
                 lhs: "<Space>fg".into(),
-                desc: "Live grep".into(),
+                desc: "[Finder] Live grep".into(),
             },
             RawMapping {
                 lhs: "<Space>gp".into(),
-                desc: "Preview hunk".into(),
+                desc: "[Git] Preview hunk".into(),
             },
             RawMapping {
                 lhs: "<Space>e".into(),
-                desc: "Toggle tree".into(),
+                desc: "[Tree] Toggle tree".into(),
             },
         ];
 
@@ -143,7 +183,7 @@ mod tests {
             root[0],
             HintEntry {
                 key: "f".into(),
-                label: "+group (2)".into(),
+                label: "+Finder (2)".into(),
                 is_group: true,
             }
         );
@@ -151,7 +191,7 @@ mod tests {
             root[1],
             HintEntry {
                 key: "g".into(),
-                label: "+group (1)".into(),
+                label: "+Git (1)".into(),
                 is_group: true,
             }
         );
@@ -168,6 +208,7 @@ mod tests {
         assert_eq!(sub.len(), 2);
         assert!(!sub[0].is_group);
         assert_eq!(sub[0].key, "f");
+        assert_eq!(sub[0].label, "Find files");
         assert_eq!(sub[1].key, "g");
     }
 }

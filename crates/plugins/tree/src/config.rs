@@ -29,7 +29,7 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Keymap {
                     modes: vec!["n".into()],
                 },
-                default: SettingValue::StringList(vec!["<leader>e".into()]),
+                default: SettingValue::StringList(vec!["<leader>et".into()]),
             },
             SettingItem {
                 key: keys::WIDTH.key.into(),

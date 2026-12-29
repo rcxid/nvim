@@ -82,10 +82,15 @@ function M.setup()
       local opts = { buffer = ev.buf, silent = true }
       vim.keymap.set("n", "gd", vim.lsp.buf.definition, opts)
       vim.keymap.set("n", "gD", vim.lsp.buf.declaration, opts)
-      vim.keymap.set("n", "<leader>f", function()
+      vim.keymap.set("n", "<leader>lf", function()
         vim.lsp.buf.format({ async = true })
-      end, opts)
-      vim.keymap.set("n", "<leader>d", vim.diagnostic.open_float, opts)
+      end, vim.tbl_extend("force", opts, { desc = "[LSP] Format" }))
+      vim.keymap.set(
+        "n",
+        "<leader>ld",
+        vim.diagnostic.open_float,
+        vim.tbl_extend("force", opts, { desc = "[LSP] Diagnostics" })
+      )
     end,
   })
 

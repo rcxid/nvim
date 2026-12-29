@@ -751,7 +751,7 @@ fn apply_keymaps_inner(lua: &Lua) -> LuaResult<()> {
                 let val = get_value(lua, &spec.id, &item.key).unwrap_or(item.default);
                 let lhs_list = normalize_lhs_list(&val);
                 let opts = lua.create_table_with_capacity(0, 1)?;
-                opts.set("desc", format!("{} (nvim_core)", item.label))?;
+                opts.set("desc", format!("[{}] {}", spec.name, item.label))?;
                 for mode in modes {
                     for lhs in &lhs_list {
                         let norm_lhs = api.normalize_lhs(lhs).unwrap_or_else(|_| lhs.clone());
