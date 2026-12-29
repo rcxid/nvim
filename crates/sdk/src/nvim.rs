@@ -136,6 +136,10 @@ pub struct NvimApi {
     ts_lang_inspect: LuaFunction,
     ts_highlighter_active: LuaTable,
     opt_rtp: LuaTable,
+    lsp_get_clients: LuaFunction,
+    lsp_make_position_params: LuaFunction,
+    lsp_uri_to_fname: LuaFunction,
+    lsp_uri_from_fname: LuaFunction,
 }
 
 impl NvimApi {
@@ -153,6 +157,8 @@ impl NvimApi {
         let ts_highlighter: LuaTable = treesitter.get("highlighter")?;
         let opt: LuaTable = vim.get("opt")?;
         let package: LuaTable = lua.globals().get("package")?;
+        let lsp: LuaTable = vim.get("lsp")?;
+        let lsp_util: LuaTable = lsp.get("util")?;
         Ok(Self {
             create_buf: api.get("nvim_create_buf")?,
             buf_is_valid: api.get("nvim_buf_is_valid")?,
@@ -235,6 +241,10 @@ impl NvimApi {
             ts_lang_inspect: ts_lang.get("inspect")?,
             ts_highlighter_active: ts_highlighter.get("active")?,
             opt_rtp: opt.get("runtimepath")?,
+            lsp_get_clients: lsp.get("get_clients")?,
+            lsp_make_position_params: lsp_util.get("make_position_params")?,
+            lsp_uri_to_fname: vim.get("uri_to_fname")?,
+            lsp_uri_from_fname: vim.get("uri_from_fname")?,
         })
     }
 
@@ -710,6 +720,25 @@ impl NvimApi {
             return Ok(());
         }
         self.opt_rtp.call_method("prepend", path)
+    }
+
+    pub fn lsp_get_clients(&self, lua: &Lua, buf: i64, name: &str) -> LuaResult<Vec<LuaTable>> {
+        let filter = lua.create_table_with_capacity(0, 2)?;
+        filter.set("bufnr", buf)?;
+        filter.set("name", name)?;
+        self.lsp_get_clients.call(filter)
+    }
+
+    pub fn lsp_make_position_params(&self, win: i64, offset_encoding: &str) -> LuaResult<LuaTable> {
+        self.lsp_make_position_params.call((win, offset_encoding))
+    }
+
+    pub fn lsp_uri_to_fname(&self, uri: &str) -> LuaResult<String> {
+        self.lsp_uri_to_fname.call(uri)
+    }
+
+    pub fn lsp_uri_from_fname(&self, path: &str) -> LuaResult<String> {
+        self.lsp_uri_from_fname.call(path)
     }
 
     pub fn get_keymap(&self, mode: &str) -> LuaResult<Vec<LuaTable>> {

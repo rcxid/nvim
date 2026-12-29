@@ -25,6 +25,7 @@
 - [x] **`c` — `color`**：`<leader>ct` Toggle / `<leader>cm` Mode / `<leader>cc` Convert
 - [x] **`i` — `im`**：`<leader>it` Toggle / `<leader>is` Switch default / `<leader>ic` Current
 - [x] **`r` — `crates`**：`<leader>rr` Refresh / `<leader>ru` Upgrade / `<leader>ra` UpgradeAll / `<leader>rs` Sort
+- [x] **`r` — `rust`**：`<leader>rm` Expand macro / `<leader>ro` Open Cargo.toml / `<leader>rp` Parent module / `<leader>rw` Reload workspace / `<leader>rt` Runnables
 - [x] **`t` — `terminal`（补充）**：`<leader>tl` List / `<leader>tn` New / `<leader>tp` Prev / `<leader>tc` Close
 - [x] **`u` — UI / 开关汇总**：`<leader>us` Settings / `<leader>ut` Theme / `<leader>ui` IndentLine / `<leader>ua` Autopairs / `<leader>uj` AccelJK
 - [x] **`z` — `treesitter`**：`<leader>zt` Toggle / `<leader>zs` Status / `<leader>zi` Install
