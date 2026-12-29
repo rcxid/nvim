@@ -26,6 +26,7 @@ nvim_dock = { path = "crates/plugins/dock" }
 nvim_finder = { path = "crates/plugins/finder" }
 nvim_git = { path = "crates/plugins/git" }
 nvim_im = { path = "crates/plugins/im" }
+nvim_indent_line = { path = "crates/plugins/indent_line" }
 nvim_scratch = { path = "crates/plugins/scratch" }
 nvim_sdk = { path = "crates/sdk" }
 nvim_session = { path = "crates/plugins/session" }

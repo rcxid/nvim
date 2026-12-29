@@ -342,6 +342,30 @@ impl NvimApi {
         self.buf_set_extmark.call((buf, ns, line, 0, opts))
     }
 
+    pub fn buf_set_overlay_extmark(
+        &self,
+        lua: &Lua,
+        buf: i64,
+        ns: i64,
+        line: i64,
+        col: i64,
+        use_win_col: bool,
+        text: &str,
+        hl_group: &str,
+    ) -> LuaResult<i64> {
+        let opts = lua.create_table_with_capacity(0, 4)?;
+        let virt = lua.create_sequence_from([vec![text.to_string(), hl_group.to_string()]])?;
+        opts.set("virt_text", virt)?;
+        opts.set("virt_text_pos", "overlay")?;
+        opts.set("priority", 1)?;
+        if use_win_col {
+            opts.set("virt_text_win_col", col)?;
+            self.buf_set_extmark.call((buf, ns, line, 0, opts))
+        } else {
+            self.buf_set_extmark.call((buf, ns, line, col, opts))
+        }
+    }
+
     pub fn create_namespace(&self, name: &str) -> LuaResult<i64> {
         self.create_namespace.call(name)
     }
@@ -466,6 +490,12 @@ impl NvimApi {
     }
 
     pub fn get_buf_option_str(&self, lua: &Lua, buf: i64, name: &str) -> LuaResult<String> {
+        let opts = lua.create_table_with_capacity(0, 1)?;
+        opts.set("buf", buf)?;
+        self.get_option_value.call((name, opts))
+    }
+
+    pub fn get_buf_option_int(&self, lua: &Lua, buf: i64, name: &str) -> LuaResult<i64> {
         let opts = lua.create_table_with_capacity(0, 1)?;
         opts.set("buf", buf)?;
         self.get_option_value.call((name, opts))

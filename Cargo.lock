@@ -314,6 +314,7 @@ dependencies = [
  "nvim_finder",
  "nvim_git",
  "nvim_im",
+ "nvim_indent_line",
  "nvim_scratch",
  "nvim_sdk",
  "nvim_session",
@@ -380,6 +381,16 @@ dependencies = [
 
 [[package]]
 name = "nvim_im"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
+ "nvim_ui",
+]
+
+[[package]]
+name = "nvim_indent_line"
 version = "0.1.0"
 dependencies = [
  "mlua",

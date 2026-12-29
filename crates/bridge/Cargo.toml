@@ -19,6 +19,7 @@ nvim_dock = { workspace = true }
 nvim_finder = { workspace = true }
 nvim_git = { workspace = true }
 nvim_im = { workspace = true }
+nvim_indent_line = { workspace = true }
 nvim_scratch = { workspace = true }
 nvim_sdk = { workspace = true }
 nvim_session = { workspace = true }

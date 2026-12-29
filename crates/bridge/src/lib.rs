@@ -15,6 +15,7 @@ const MODULES: &[ModuleEntry] = &[
     ModuleEntry::of::<nvim_finder::FinderPlugin>(),
     ModuleEntry::of::<nvim_git::GitPlugin>(),
     ModuleEntry::of::<nvim_im::ImPlugin>(),
+    ModuleEntry::of::<nvim_indent_line::IndentLinePlugin>(),
     ModuleEntry::of::<nvim_scratch::ScratchPlugin>(),
     ModuleEntry::of::<nvim_session::SessionPlugin>(),
     ModuleEntry::of::<nvim_sdk::settings::SettingsPlugin>(),
