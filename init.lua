@@ -22,5 +22,6 @@ core.im.setup()
 core.indent_line.setup()
 core.color.setup()
 core.todo.setup()
+core.outline.setup()
 core.which_key.setup()
 

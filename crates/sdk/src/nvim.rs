@@ -725,7 +725,9 @@ impl NvimApi {
     pub fn lsp_get_clients(&self, lua: &Lua, buf: i64, name: &str) -> LuaResult<Vec<LuaTable>> {
         let filter = lua.create_table_with_capacity(0, 2)?;
         filter.set("bufnr", buf)?;
-        filter.set("name", name)?;
+        if !name.is_empty() {
+            filter.set("name", name)?;
+        }
         self.lsp_get_clients.call(filter)
     }
 
