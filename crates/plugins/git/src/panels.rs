@@ -1,4 +1,5 @@
-//! Fixed-size paginated popups for `:NvimCoreGitStatus`, `:NvimCoreGitBranches`, and `:NvimCoreGitLog`.
+//! Fixed-size paginated popups for `:NvimCoreGitStatus`, `:NvimCoreGitBranches`, and `:NvimCoreGitLog`
+//! built on the shared [`PagedList`] component.
 
 use std::{
     cell::RefCell,
@@ -12,8 +13,7 @@ use nvim_core_types::render::StyledLine;
 use nvim_sdk::nvim;
 use nvim_ui::{
     components::{
-        Confirm, ConfirmOpts, Popup, PopupOpts, Toast,
-        popup::{hide_cursor, restore_cursor},
+        Confirm, ConfirmOpts, PagedList, PagedListOpts, Popup, PopupOpts, Toast, truncate_ellipsis,
         viewport_rect,
     },
     layout::WinRect,
@@ -24,14 +24,11 @@ use crate::{
     blame::format_relative_age,
     core::find_repo_root,
     panels_core::{
-        BranchEntry, LogEntry, PANEL_PAGE_SIZE, StatusEntry, StatusSection, checkout_branch,
-        clamp_cursor, fetch_branches, fetch_commit_stat, fetch_log, fetch_status, paginate,
-        restore_file, stage_file, step_selection, truncate_ellipsis, unstage_file,
+        StatusSection, checkout_branch, fetch_branches, fetch_commit_stat, fetch_log, fetch_status,
+        restore_file, stage_file, unstage_file,
     },
     ui::refresh_current,
 };
-
-const POPUP_WIDTH: i64 = 78;
 
 fn now_secs() -> u64 {
     SystemTime::now()
@@ -58,233 +55,58 @@ fn has_modified_buffers(lua: &Lua) -> LuaResult<bool> {
     Ok(false)
 }
 
-struct PickerGeom {
-    rect: WinRect,
-    page_size: usize,
-    width: usize,
-}
-
-fn compute_geom(lua: &Lua) -> LuaResult<PickerGeom> {
-    let vp = viewport_rect(lua)?;
-    let max_width = (vp.width - 4).max(36).min(vp.width);
-    let width = POPUP_WIDTH.min(max_width);
-    let max_page = (vp.height - 6).clamp(3, 100);
-    // safe: `max_page` is clamped to `3..=100`.
-    let page_size = PANEL_PAGE_SIZE.min(max_page as usize);
-    // safe: `page_size` is at most `PANEL_PAGE_SIZE` (10).
-    let height = page_size as i64 + 2;
-    Ok(PickerGeom {
-        rect: WinRect {
-            row: ((vp.height - height) / 2).max(1),
-            col: ((vp.width - width) / 2).max(0),
-            width,
-            height,
-        },
-        page_size,
-        // safe: `width` is positive and clamped to viewport columns.
-        width: width as usize,
-    })
-}
-
-fn footer_line(width: usize, page: usize, total_pages: usize, hints: &str) -> StyledLine {
-    let page_info = format!(" Page {}/{}", page + 1, total_pages);
-    let gap = width
-        .saturating_sub(page_info.chars().count() + hints.chars().count())
-        .max(1);
-    StyledLine::empty()
-        .push_styled(page_info, "Special")
-        .push_plain(" ".repeat(gap))
-        .push_styled(hints, "Comment")
-}
-
-struct SharedClose {
-    saved_cursor: Option<String>,
-    closed: bool,
-}
-
-fn close_popup(lua: &Lua, popup: &Popup, st: &Rc<RefCell<SharedClose>>) -> LuaResult<()> {
-    let saved = {
-        let mut guard = st.borrow_mut();
-        if guard.closed {
-            return Ok(());
-        }
-        guard.closed = true;
-        guard.saved_cursor.take()
-    };
-    restore_cursor(lua, &saved);
-    popup.close(lua)
-}
-
-fn render_status_lines(
-    entries: &[StatusEntry],
-    page: usize,
-    cursor: usize,
-    page_size: usize,
-    width: usize,
-) -> Vec<StyledLine> {
-    let range = paginate(entries.len(), page, page_size);
-    let page_len = range.end.saturating_sub(range.start);
-    let cur = clamp_cursor(cursor, page_len);
-    let mut lines = Vec::with_capacity(page_size + 2);
-
-    for row in 0..page_size {
-        let idx = range.start + row;
-        let Some(entry) = entries.get(idx).filter(|_| idx < range.end) else {
-            lines.push(StyledLine::plain(""));
-            continue;
-        };
-        let selected = row == cur;
-        let path_max = width.saturating_sub(18).max(10);
-        let path_display = truncate_ellipsis(&entry.rel_path, path_max);
-        let line = StyledLine::empty()
-            .push_styled(
-                if selected { " ▸ " } else { "   " },
-                if selected { "Title" } else { "Normal" },
-            )
-            .push_styled(entry.section.label(), entry.section.hl())
-            .push_plain("  ")
-            .push_styled(&entry.code, entry.section.hl())
-            .push_plain("  ")
-            .push_styled(path_display, if selected { "Title" } else { "Normal" });
-        lines.push(line);
-    }
-
-    lines.push(StyledLine::styled("─".repeat(width), "FloatBorder"));
-    lines.push(footer_line(
-        width,
-        range.page,
-        range.total_pages,
-        "j/k h/l  <CR> open  s stage  r restore  q esc ",
-    ));
-    lines
-}
-
 pub fn open_status(lua: &Lua) -> LuaResult<()> {
     let Some(root) = current_repo_root(lua)? else {
         return Toast::warn(lua, "Not inside a Git repository");
     };
-    let entries = fetch_status(&root);
-    if entries.is_empty() {
+    let initial = fetch_status(&root);
+    if initial.is_empty() {
         return Toast::info(lua, "Working tree clean");
     }
 
-    let geom = compute_geom(lua)?;
-    let close_st = Rc::new(RefCell::new(SharedClose {
-        saved_cursor: hide_cursor(lua).ok().flatten(),
-        closed: false,
-    }));
-    let mut opts = PopupOpts::default()
-        .with_title(format!("Git Status ({})", entries.len()))
-        .focus(true)
-        .cursorline(true);
-    opts.namespace = "nvim_core_git_status";
-    let popup = Popup::open(lua, geom.rect, opts)?;
+    let total = initial.len();
+    let entries = Rc::new(RefCell::new(initial));
+    let entries_render = Rc::clone(&entries);
+    let list = PagedList::open(
+        lua,
+        PagedListOpts::default()
+            .with_title(format!("Git Status ({total})"))
+            .with_hints("j/k h/l  <CR> open  s stage  r restore  q esc ")
+            .with_namespace("nvim_core_git_status"),
+        total,
+        move |idx, selected, width| {
+            let guard = entries_render.borrow();
+            let Some(entry) = guard.get(idx) else {
+                return StyledLine::plain("");
+            };
+            let path_max = width.saturating_sub(18).max(10);
+            let path_display = truncate_ellipsis(&entry.rel_path, path_max);
+            StyledLine::empty()
+                .push_styled(
+                    if selected { " ▸ " } else { "   " },
+                    if selected { "Title" } else { "Normal" },
+                )
+                .push_styled(entry.section.label(), entry.section.hl())
+                .push_plain("  ")
+                .push_styled(&entry.code, entry.section.hl())
+                .push_plain("  ")
+                .push_styled(path_display, if selected { "Title" } else { "Normal" })
+        },
+    )?;
 
-    struct State {
-        root: PathBuf,
-        entries: Vec<StatusEntry>,
-        page: usize,
-        cursor: usize,
-    }
-    let st = Rc::new(RefCell::new(State {
-        root,
-        entries,
-        page: 0,
-        cursor: 0,
-    }));
-
-    fn render_status_popup(
-        lua: &Lua,
-        p: &Popup,
-        s: &Rc<RefCell<State>>,
-        page_size: usize,
-        width: usize,
-    ) -> LuaResult<()> {
-        let g = s.borrow();
-        let range = paginate(g.entries.len(), g.page, page_size);
-        let page_len = range.end.saturating_sub(range.start);
-        let row = if page_len == 0 {
-            1
-        } else {
-            clamp_cursor(g.cursor, page_len) + 1
-        };
-        let lines = render_status_lines(&g.entries, g.page, g.cursor, page_size, width);
-        p.set_view(lua, &PaneView::from_lines(lines).with_cursor_row(row))
-    }
-
-    let ps = geom.page_size;
-    let width = geom.width;
-    render_status_popup(lua, &popup, &st, ps, width)?;
-
-    for (lhs, delta) in [("j", 1isize), ("<Down>", 1), ("k", -1), ("<Up>", -1)] {
-        let p = popup.clone();
-        let s = Rc::clone(&st);
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| {
-                {
-                    let mut g = s.borrow_mut();
-                    let next = step_selection(g.entries.len(), g.page, g.cursor, ps, delta);
-                    g.page = next.page;
-                    g.cursor = next.cursor;
-                }
-                render_status_popup(lua, &p, &s, ps, width)
-            })?,
-        )?;
-    }
-
-    for (lhs, delta) in [
-        ("l", 1isize),
-        ("<Right>", 1),
-        ("]", 1),
-        ("h", -1),
-        ("<Left>", -1),
-        ("[", -1),
-    ] {
-        let p = popup.clone();
-        let s = Rc::clone(&st);
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| {
-                {
-                    let mut g = s.borrow_mut();
-                    let range = paginate(g.entries.len(), g.page, ps);
-                    if range.total_pages > 1 {
-                        g.page = if delta >= 0 {
-                            range.page.saturating_add(1).min(range.total_pages - 1)
-                        } else {
-                            range.page.saturating_sub(1)
-                        };
-                    }
-                }
-                render_status_popup(lua, &p, &s, ps, width)
-            })?,
-        )?;
-    }
-
-    // <CR> open selected file
+    // `<CR>` open file
     {
-        let p = popup.clone();
-        let s = Rc::clone(&st);
-        let c = Rc::clone(&close_st);
-        popup.bind_keymap(
+        let l = list.clone();
+        let e = Rc::clone(&entries);
+        let r = root.clone();
+        list.bind_action(
             lua,
-            "n",
             "<CR>",
             lua.create_function(move |lua, ()| {
-                let target = {
-                    let g = s.borrow();
-                    let range = paginate(g.entries.len(), g.page, ps);
-                    let cur = clamp_cursor(g.cursor, range.end.saturating_sub(range.start));
-                    g.entries
-                        .get(range.start + cur)
-                        .map(|e| g.root.join(&e.rel_path))
-                };
-                close_popup(lua, &p, &c)?;
+                let target = l
+                    .selected_index()
+                    .and_then(|i| e.borrow().get(i).map(|it| r.join(&it.rel_path)));
+                l.close(lua)?;
                 if let Some(path) = target {
                     let api = nvim::api(lua)?;
                     let escaped = api.fnameescape(&path.to_string_lossy())?;
@@ -297,44 +119,33 @@ pub fn open_status(lua: &Lua) -> LuaResult<()> {
 
     // `s` toggle stage / unstage
     {
-        let p = popup.clone();
-        let s = Rc::clone(&st);
-        let c = Rc::clone(&close_st);
-        popup.bind_keymap(
+        let l = list.clone();
+        let e = Rc::clone(&entries);
+        let r = root.clone();
+        list.bind_action(
             lua,
-            "n",
             "s",
             lua.create_function(move |lua, ()| {
-                let (root, entry) = {
-                    let g = s.borrow();
-                    let range = paginate(g.entries.len(), g.page, ps);
-                    let cur = clamp_cursor(g.cursor, range.end.saturating_sub(range.start));
-                    (g.root.clone(), g.entries.get(range.start + cur).cloned())
-                };
+                let entry = l.selected_index().and_then(|i| e.borrow().get(i).cloned());
                 let Some(entry) = entry else {
                     return Ok(());
                 };
                 let res = if entry.section == StatusSection::Staged {
-                    unstage_file(&root, &entry.rel_path)
+                    unstage_file(&r, &entry.rel_path)
                 } else {
-                    stage_file(&root, &entry.rel_path)
+                    stage_file(&r, &entry.rel_path)
                 };
                 if let Err(err) = res {
                     return Toast::error(lua, &err);
                 }
-                let updated = fetch_status(&root);
-                if updated.is_empty() {
-                    close_popup(lua, &p, &c)?;
+                let updated = fetch_status(&r);
+                let new_len = updated.len();
+                *e.borrow_mut() = updated;
+                if new_len == 0 {
+                    l.close(lua)?;
                     return Toast::info(lua, "Working tree clean");
                 }
-                {
-                    let mut g = s.borrow_mut();
-                    g.entries = updated;
-                    let range = paginate(g.entries.len(), g.page, ps);
-                    g.page = range.page;
-                    g.cursor = clamp_cursor(g.cursor, range.end.saturating_sub(range.start));
-                }
-                render_status_popup(lua, &p, &s, ps, width)?;
+                l.set_total(lua, new_len)?;
                 let _ = refresh_current(lua);
                 Ok(())
             })?,
@@ -343,20 +154,13 @@ pub fn open_status(lua: &Lua) -> LuaResult<()> {
 
     // `r` restore file (with Confirm dialog)
     {
-        let p = popup.clone();
-        let s = Rc::clone(&st);
-        let c = Rc::clone(&close_st);
-        popup.bind_keymap(
+        let l = list.clone();
+        let e = Rc::clone(&entries);
+        list.bind_action(
             lua,
-            "n",
             "r",
             lua.create_function(move |lua, ()| {
-                let (root, entry) = {
-                    let g = s.borrow();
-                    let range = paginate(g.entries.len(), g.page, ps);
-                    let cur = clamp_cursor(g.cursor, range.end.saturating_sub(range.start));
-                    (g.root.clone(), g.entries.get(range.start + cur).cloned())
-                };
+                let entry = l.selected_index().and_then(|i| e.borrow().get(i).cloned());
                 let Some(entry) = entry else {
                     return Ok(());
                 };
@@ -365,9 +169,8 @@ pub fn open_status(lua: &Lua) -> LuaResult<()> {
                 }
                 let rel = entry.rel_path.clone();
                 let r_cb = root.clone();
-                let p_cb = p.clone();
-                let s_cb = Rc::clone(&s);
-                let c_cb = Rc::clone(&c);
+                let l_cb = l.clone();
+                let e_cb = Rc::clone(&e);
                 let on_confirm = lua.create_function(move |lua, accepted: bool| {
                     if !accepted {
                         return Ok(());
@@ -376,18 +179,13 @@ pub fn open_status(lua: &Lua) -> LuaResult<()> {
                         return Toast::error(lua, &err);
                     }
                     let updated = fetch_status(&r_cb);
-                    if updated.is_empty() {
-                        close_popup(lua, &p_cb, &c_cb)?;
+                    let new_len = updated.len();
+                    *e_cb.borrow_mut() = updated;
+                    if new_len == 0 {
+                        l_cb.close(lua)?;
                         return Toast::info(lua, "Working tree clean");
                     }
-                    {
-                        let mut g = s_cb.borrow_mut();
-                        g.entries = updated;
-                        let range = paginate(g.entries.len(), g.page, ps);
-                        g.page = range.page;
-                        g.cursor = clamp_cursor(g.cursor, range.end.saturating_sub(range.start));
-                    }
-                    render_status_popup(lua, &p_cb, &s_cb, ps, width)?;
+                    l_cb.set_total(lua, new_len)?;
                     let _ = refresh_current(lua);
                     Toast::success(lua, &format!("Restored {rel}"))
                 })?;
@@ -403,256 +201,80 @@ pub fn open_status(lua: &Lua) -> LuaResult<()> {
         )?;
     }
 
-    for lhs in ["q", "<Esc>"] {
-        let p = popup.clone();
-        let c = Rc::clone(&close_st);
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| close_popup(lua, &p, &c))?,
-        )?;
-    }
-
-    let api = nvim::api(lua)?;
-    let group = api.create_augroup(lua, "NvimCoreGitStatus", true)?;
-    let leave = lua.create_table_with_capacity(0, 4)?;
-    leave.set("group", group)?;
-    leave.set("buffer", popup.buf)?;
-    leave.set("once", true)?;
-    let p_l = popup;
-    let c_l = close_st;
-    leave.set(
-        "callback",
-        lua.create_function(move |lua, ()| close_popup(lua, &p_l, &c_l))?,
-    )?;
-    api.create_autocmd("BufLeave", &leave)?;
     Ok(())
-}
-
-fn render_branch_lines(
-    entries: &[BranchEntry],
-    page: usize,
-    cursor: usize,
-    page_size: usize,
-    width: usize,
-) -> Vec<StyledLine> {
-    let range = paginate(entries.len(), page, page_size);
-    let page_len = range.end.saturating_sub(range.start);
-    let cur = clamp_cursor(cursor, page_len);
-    let mut lines = Vec::with_capacity(page_size + 2);
-
-    for row in 0..page_size {
-        let idx = range.start + row;
-        let Some(entry) = entries.get(idx).filter(|_| idx < range.end) else {
-            lines.push(StyledLine::plain(""));
-            continue;
-        };
-        let selected = row == cur;
-        let name = truncate_ellipsis(&entry.name, width.saturating_sub(8).max(12));
-        let line = StyledLine::empty()
-            .push_styled(
-                if selected { " ▸ " } else { "   " },
-                if selected { "Title" } else { "Normal" },
-            )
-            .push_styled(if entry.is_current { "● " } else { "  " }, "DiagnosticOk")
-            .push_styled(
-                name,
-                if selected || entry.is_current {
-                    "Title"
-                } else {
-                    "Normal"
-                },
-            );
-        lines.push(line);
-    }
-
-    lines.push(StyledLine::styled("─".repeat(width), "FloatBorder"));
-    lines.push(footer_line(
-        width,
-        range.page,
-        range.total_pages,
-        "j/k h/l  <CR> switch  q esc ",
-    ));
-    lines
 }
 
 pub fn open_branches(lua: &Lua) -> LuaResult<()> {
     let Some(root) = current_repo_root(lua)? else {
         return Toast::warn(lua, "Not inside a Git repository");
     };
-    let entries = fetch_branches(&root);
+    let entries = Rc::new(fetch_branches(&root));
     if entries.is_empty() {
         return Toast::info(lua, "No local branches found");
     }
+    let init_idx = entries.iter().position(|b| b.is_current).unwrap_or(0);
+    let e_render = Rc::clone(&entries);
 
-    let geom = compute_geom(lua)?;
-    let close_st = Rc::new(RefCell::new(SharedClose {
-        saved_cursor: hide_cursor(lua).ok().flatten(),
-        closed: false,
-    }));
-    let mut opts = PopupOpts::default()
-        .with_title(format!("Git Branches ({})", entries.len()))
-        .focus(true)
-        .cursorline(true);
-    opts.namespace = "nvim_core_git_branches";
-    let popup = Popup::open(lua, geom.rect, opts)?;
-    let page = Rc::new(RefCell::new(0usize));
-    let cursor = Rc::new(RefCell::new(0usize));
-    let entries = Rc::new(entries);
-
-    let render = |lua: &Lua, p: &Popup| -> LuaResult<()> {
-        let range = paginate(entries.len(), *page.borrow(), geom.page_size);
-        let row = clamp_cursor(*cursor.borrow(), range.end.saturating_sub(range.start)) + 1;
-        let lines = render_branch_lines(
-            &entries,
-            *page.borrow(),
-            *cursor.borrow(),
-            geom.page_size,
-            geom.width,
-        );
-        p.set_view(lua, &PaneView::from_lines(lines).with_cursor_row(row))
-    };
-
-    render(lua, &popup)?;
-
-    for (lhs, delta) in [("j", 1isize), ("<Down>", 1), ("k", -1), ("<Up>", -1)] {
-        let p = popup.clone();
-        let e = Rc::clone(&entries);
-        let pg = Rc::clone(&page);
-        let cr = Rc::clone(&cursor);
-        let ps = geom.page_size;
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| {
-                let next = step_selection(e.len(), *pg.borrow(), *cr.borrow(), ps, delta);
-                *pg.borrow_mut() = next.page;
-                *cr.borrow_mut() = next.cursor;
-                let range = paginate(e.len(), next.page, ps);
-                let row = clamp_cursor(next.cursor, range.end.saturating_sub(range.start)) + 1;
-                let lines = render_branch_lines(&e, next.page, next.cursor, ps, geom.width);
-                p.set_view(lua, &PaneView::from_lines(lines).with_cursor_row(row))
-            })?,
-        )?;
-    }
-
-    {
-        let p = popup.clone();
-        let e = Rc::clone(&entries);
-        let pg = Rc::clone(&page);
-        let cr = Rc::clone(&cursor);
-        let c = Rc::clone(&close_st);
-        let ps = geom.page_size;
-        popup.bind_keymap(
-            lua,
-            "n",
-            "<CR>",
-            lua.create_function(move |lua, ()| {
-                let range = paginate(e.len(), *pg.borrow(), ps);
-                let cur = clamp_cursor(*cr.borrow(), range.end.saturating_sub(range.start));
-                let target = e.get(range.start + cur).cloned();
-                close_popup(lua, &p, &c)?;
-                let Some(branch) = target else {
-                    return Ok(());
-                };
-                if branch.is_current {
-                    return Toast::info(lua, &format!("Already on {}", branch.name));
-                }
-                if has_modified_buffers(lua)? {
-                    return Toast::warn(lua, "Unsaved buffers exist; save before switching branch");
-                }
-                match checkout_branch(&root, &branch.name) {
-                    Ok(()) => {
-                        let api = nvim::api(lua)?;
-                        let _ = api.cmd("silent! checktime");
-                        let _ = api.cmd("silent! redrawstatus");
-                        drop(api);
-                        let _ = refresh_current(lua);
-                        Toast::success(lua, &format!("Switched branch -> {}", branch.name))
-                    }
-                    Err(err) => Toast::error(lua, &err),
-                }
-            })?,
-        )?;
-    }
-
-    for lhs in ["q", "<Esc>"] {
-        let p = popup.clone();
-        let c = Rc::clone(&close_st);
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| close_popup(lua, &p, &c))?,
-        )?;
-    }
-
-    let api = nvim::api(lua)?;
-    let group = api.create_augroup(lua, "NvimCoreGitBranches", true)?;
-    let leave = lua.create_table_with_capacity(0, 4)?;
-    leave.set("group", group)?;
-    leave.set("buffer", popup.buf)?;
-    leave.set("once", true)?;
-    let p_l = popup;
-    let c_l = close_st;
-    leave.set(
-        "callback",
-        lua.create_function(move |lua, ()| close_popup(lua, &p_l, &c_l))?,
+    let list = PagedList::open(
+        lua,
+        PagedListOpts::default()
+            .with_title(format!("Git Branches ({})", entries.len()))
+            .with_hints("j/k h/l  <CR> switch  q esc ")
+            .with_initial_index(init_idx)
+            .with_namespace("nvim_core_git_branches"),
+        entries.len(),
+        move |idx, selected, width| {
+            let Some(entry) = e_render.get(idx) else {
+                return StyledLine::plain("");
+            };
+            let name = truncate_ellipsis(&entry.name, width.saturating_sub(8).max(12));
+            StyledLine::empty()
+                .push_styled(
+                    if selected { " ▸ " } else { "   " },
+                    if selected { "Title" } else { "Normal" },
+                )
+                .push_styled(if entry.is_current { "● " } else { "  " }, "DiagnosticOk")
+                .push_styled(
+                    name,
+                    if selected || entry.is_current {
+                        "Title"
+                    } else {
+                        "Normal"
+                    },
+                )
+        },
     )?;
-    api.create_autocmd("BufLeave", &leave)?;
+
+    let l = list.clone();
+    list.bind_action(
+        lua,
+        "<CR>",
+        lua.create_function(move |lua, ()| {
+            let target = l.selected_index().and_then(|i| entries.get(i).cloned());
+            l.close(lua)?;
+            let Some(branch) = target else {
+                return Ok(());
+            };
+            if branch.is_current {
+                return Toast::info(lua, &format!("Already on {}", branch.name));
+            }
+            if has_modified_buffers(lua)? {
+                return Toast::warn(lua, "Unsaved buffers exist; save before switching branch");
+            }
+            match checkout_branch(&root, &branch.name) {
+                Ok(()) => {
+                    let api = nvim::api(lua)?;
+                    let _ = api.cmd("silent! checktime");
+                    let _ = api.cmd("silent! redrawstatus");
+                    drop(api);
+                    let _ = refresh_current(lua);
+                    Toast::success(lua, &format!("Switched branch -> {}", branch.name))
+                }
+                Err(err) => Toast::error(lua, &err),
+            }
+        })?,
+    )?;
     Ok(())
-}
-
-fn render_log_lines(
-    entries: &[LogEntry],
-    page: usize,
-    cursor: usize,
-    page_size: usize,
-    width: usize,
-    now: u64,
-) -> Vec<StyledLine> {
-    let range = paginate(entries.len(), page, page_size);
-    let page_len = range.end.saturating_sub(range.start);
-    let cur = clamp_cursor(cursor, page_len);
-    let mut lines = Vec::with_capacity(page_size + 2);
-
-    for row in 0..page_size {
-        let idx = range.start + row;
-        let Some(entry) = entries.get(idx).filter(|_| idx < range.end) else {
-            lines.push(StyledLine::plain(""));
-            continue;
-        };
-        let selected = row == cur;
-        let age = format_relative_age(entry.time, now);
-        let author = truncate_ellipsis(&entry.author, 10);
-        let fixed = 3 + 8 + 1 + 11 + age.chars().count() + 3;
-        let sum_max = width.saturating_sub(fixed).max(10);
-        let summary = truncate_ellipsis(&entry.summary, sum_max);
-        let line = StyledLine::empty()
-            .push_styled(
-                if selected { " ▸ " } else { "   " },
-                if selected { "Title" } else { "Normal" },
-            )
-            .push_styled(&entry.sha, "Special")
-            .push_plain("  ")
-            .push_styled(format!("{author:<10}"), "Comment")
-            .push_plain(" ")
-            .push_styled(summary, if selected { "Title" } else { "Normal" })
-            .push_plain("  ")
-            .push_styled(age, "Comment");
-        lines.push(line);
-    }
-
-    lines.push(StyledLine::styled("─".repeat(width), "FloatBorder"));
-    lines.push(footer_line(
-        width,
-        range.page,
-        range.total_pages,
-        "j/k h/l  <CR> show  q esc ",
-    ));
-    lines
 }
 
 fn open_commit_detail(lua: &Lua, root: PathBuf, sha: &str) -> LuaResult<()> {
@@ -705,136 +327,58 @@ pub fn open_log(lua: &Lua) -> LuaResult<()> {
     let Some(root) = current_repo_root(lua)? else {
         return Toast::warn(lua, "Not inside a Git repository");
     };
-    let entries = fetch_log(&root, 100);
+    let entries = Rc::new(fetch_log(&root, 100));
     if entries.is_empty() {
         return Toast::info(lua, "No commits found");
     }
-
-    let geom = compute_geom(lua)?;
     let now = now_secs();
-    let close_st = Rc::new(RefCell::new(SharedClose {
-        saved_cursor: hide_cursor(lua).ok().flatten(),
-        closed: false,
-    }));
-    let mut opts = PopupOpts::default()
-        .with_title(format!("Git Log ({})", entries.len()))
-        .focus(true)
-        .cursorline(true);
-    opts.namespace = "nvim_core_git_log";
-    let popup = Popup::open(lua, geom.rect, opts)?;
-    let page = Rc::new(RefCell::new(0usize));
-    let cursor = Rc::new(RefCell::new(0usize));
-    let entries = Rc::new(entries);
+    let e_render = Rc::clone(&entries);
 
-    let init_lines = render_log_lines(&entries, 0, 0, geom.page_size, geom.width, now);
-    popup.set_view(lua, &PaneView::from_lines(init_lines).with_cursor_row(1))?;
-
-    for (lhs, delta) in [("j", 1isize), ("<Down>", 1), ("k", -1), ("<Up>", -1)] {
-        let p = popup.clone();
-        let e = Rc::clone(&entries);
-        let pg = Rc::clone(&page);
-        let cr = Rc::clone(&cursor);
-        let ps = geom.page_size;
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| {
-                let next = step_selection(e.len(), *pg.borrow(), *cr.borrow(), ps, delta);
-                *pg.borrow_mut() = next.page;
-                *cr.borrow_mut() = next.cursor;
-                let range = paginate(e.len(), next.page, ps);
-                let row = clamp_cursor(next.cursor, range.end.saturating_sub(range.start)) + 1;
-                let lines = render_log_lines(&e, next.page, next.cursor, ps, geom.width, now);
-                p.set_view(lua, &PaneView::from_lines(lines).with_cursor_row(row))
-            })?,
-        )?;
-    }
-
-    for (lhs, delta) in [
-        ("l", 1isize),
-        ("<Right>", 1),
-        ("]", 1),
-        ("h", -1),
-        ("<Left>", -1),
-        ("[", -1),
-    ] {
-        let p = popup.clone();
-        let e = Rc::clone(&entries);
-        let pg = Rc::clone(&page);
-        let cr = Rc::clone(&cursor);
-        let ps = geom.page_size;
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| {
-                let range = paginate(e.len(), *pg.borrow(), ps);
-                if range.total_pages > 1 {
-                    let next_p = if delta >= 0 {
-                        range.page.saturating_add(1).min(range.total_pages - 1)
-                    } else {
-                        range.page.saturating_sub(1)
-                    };
-                    *pg.borrow_mut() = next_p;
-                    let next_r = paginate(e.len(), next_p, ps);
-                    let cur = clamp_cursor(*cr.borrow(), next_r.end.saturating_sub(next_r.start));
-                    *cr.borrow_mut() = cur;
-                    let lines = render_log_lines(&e, next_p, cur, ps, geom.width, now);
-                    p.set_view(lua, &PaneView::from_lines(lines).with_cursor_row(cur + 1))?;
-                }
-                Ok(())
-            })?,
-        )?;
-    }
-
-    {
-        let p = popup.clone();
-        let e = Rc::clone(&entries);
-        let pg = Rc::clone(&page);
-        let cr = Rc::clone(&cursor);
-        let c = Rc::clone(&close_st);
-        let ps = geom.page_size;
-        popup.bind_keymap(
-            lua,
-            "n",
-            "<CR>",
-            lua.create_function(move |lua, ()| {
-                let range = paginate(e.len(), *pg.borrow(), ps);
-                let cur = clamp_cursor(*cr.borrow(), range.end.saturating_sub(range.start));
-                let target = e.get(range.start + cur).map(|it| it.sha.clone());
-                close_popup(lua, &p, &c)?;
-                if let Some(sha) = target {
-                    open_commit_detail(lua, root.clone(), &sha)?;
-                }
-                Ok(())
-            })?,
-        )?;
-    }
-
-    for lhs in ["q", "<Esc>"] {
-        let p = popup.clone();
-        let c = Rc::clone(&close_st);
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| close_popup(lua, &p, &c))?,
-        )?;
-    }
-
-    let api = nvim::api(lua)?;
-    let group = api.create_augroup(lua, "NvimCoreGitLog", true)?;
-    let leave = lua.create_table_with_capacity(0, 4)?;
-    leave.set("group", group)?;
-    leave.set("buffer", popup.buf)?;
-    leave.set("once", true)?;
-    let p_l = popup;
-    let c_l = close_st;
-    leave.set(
-        "callback",
-        lua.create_function(move |lua, ()| close_popup(lua, &p_l, &c_l))?,
+    let list = PagedList::open(
+        lua,
+        PagedListOpts::default()
+            .with_title(format!("Git Log ({})", entries.len()))
+            .with_hints("j/k h/l  <CR> show  q esc ")
+            .with_namespace("nvim_core_git_log"),
+        entries.len(),
+        move |idx, selected, width| {
+            let Some(entry) = e_render.get(idx) else {
+                return StyledLine::plain("");
+            };
+            let age = format_relative_age(entry.time, now);
+            let author = truncate_ellipsis(&entry.author, 10);
+            let fixed = 3 + 8 + 1 + 11 + age.chars().count() + 3;
+            let sum_max = width.saturating_sub(fixed).max(10);
+            let summary = truncate_ellipsis(&entry.summary, sum_max);
+            StyledLine::empty()
+                .push_styled(
+                    if selected { " ▸ " } else { "   " },
+                    if selected { "Title" } else { "Normal" },
+                )
+                .push_styled(&entry.sha, "Special")
+                .push_plain("  ")
+                .push_styled(format!("{author:<10}"), "Comment")
+                .push_plain(" ")
+                .push_styled(summary, if selected { "Title" } else { "Normal" })
+                .push_plain("  ")
+                .push_styled(age, "Comment")
+        },
     )?;
-    api.create_autocmd("BufLeave", &leave)?;
+
+    let l = list.clone();
+    list.bind_action(
+        lua,
+        "<CR>",
+        lua.create_function(move |lua, ()| {
+            let target = l
+                .selected_index()
+                .and_then(|i| entries.get(i).map(|it| it.sha.clone()));
+            l.close(lua)?;
+            if let Some(sha) = target {
+                open_commit_detail(lua, root.clone(), &sha)?;
+            }
+            Ok(())
+        })?,
+    )?;
     Ok(())
 }

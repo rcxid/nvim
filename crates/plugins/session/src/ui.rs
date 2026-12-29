@@ -1,7 +1,6 @@
 //! Per-directory session manager implemented in Rust via `crate::nvim::NvimApi`.
 
 use std::{
-    cell::RefCell,
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -11,21 +10,13 @@ use std::{
 use mlua::prelude::*;
 use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
-use nvim_ui::{
-    components::{
-        Popup, PopupOpts, Toast,
-        popup::{hide_cursor, restore_cursor},
-        viewport_rect,
-    },
-    layout::WinRect,
-    renderer::PaneView,
-};
+use nvim_ui::components::{PagedList, PagedListOpts, Toast, truncate_ellipsis};
 
 use crate::{
     SessionPlugin,
     core::{
-        SESSION_PAGE_SIZE, SessionMeta, clamp_cursor, display_name_from_cwd, extract_cwd_from_vim,
-        format_relative_age, meta_file_name_for_vim, paginate, truncate_ellipsis,
+        SessionMeta, display_name_from_cwd, extract_cwd_from_vim, format_relative_age,
+        meta_file_name_for_vim,
     },
 };
 
@@ -352,46 +343,41 @@ pub fn cmd_delete(lua: &Lua) -> LuaResult<()> {
     }
 }
 
-const PICKER_WIDTH: i64 = 78;
 const PICKER_NAME_WIDTH: usize = 16;
 
-struct PickerState {
-    entries: Vec<SessionEntry>,
-    current_path: String,
-    page_size: usize,
-    width: usize,
-    page: usize,
-    cursor: usize,
-    now_secs: u64,
-    saved_cursor: Option<String>,
-    closed: bool,
-}
+pub fn open_picker(lua: &Lua) -> LuaResult<()> {
+    let entries = Rc::new(list_session_entries(lua)?);
+    if entries.is_empty() {
+        return Toast::info(lua, "No saved sessions yet");
+    }
+    let current_path = session_path(lua, None)?;
+    let init_idx = entries
+        .iter()
+        .position(|e| e.vim_path == current_path)
+        .unwrap_or(0);
+    let now_secs = unix_now_secs();
+    let e_render = Rc::clone(&entries);
+    let cur_render = current_path;
 
-impl PickerState {
-    fn render_lines(&self) -> Vec<StyledLine> {
-        let range = paginate(self.entries.len(), self.page, self.page_size);
-        let mut lines = Vec::with_capacity(self.page_size + 2);
-        let page_len = range.end.saturating_sub(range.start);
-        let cursor = clamp_cursor(self.cursor, page_len);
-
-        for row in 0..self.page_size {
-            let idx = range.start + row;
-            if idx >= range.end {
-                lines.push(StyledLine::plain(""));
-                continue;
-            }
-            let Some(entry) = self.entries.get(idx) else {
-                lines.push(StyledLine::plain(""));
-                continue;
+    let list = PagedList::open(
+        lua,
+        PagedListOpts::default()
+            .with_title(format!("Sessions ({})", entries.len()))
+            .with_hints("j/k move  h/l page  <CR> switch  q esc ")
+            .with_initial_index(init_idx)
+            .with_namespace("nvim_core_session_picker"),
+        entries.len(),
+        move |idx, selected, width| {
+            let Some(entry) = e_render.get(idx) else {
+                return StyledLine::plain("");
             };
-            let selected = row == cursor;
-            let is_current = entry.vim_path == self.current_path;
+            let is_current = entry.vim_path == cur_render;
             let buf_label = if entry.meta.buffer_count > 0 {
                 format!("{}b", entry.meta.buffer_count)
             } else {
                 String::new()
             };
-            let age_label = format_relative_age(entry.meta.updated_at, self.now_secs);
+            let age_label = format_relative_age(entry.meta.updated_at, now_secs);
             let right_meta = match (buf_label.is_empty(), age_label.is_empty()) {
                 (true, true) => String::new(),
                 (false, true) => buf_label,
@@ -408,7 +394,7 @@ impl PickerState {
                 right_meta.chars().count() + 2
             };
             let fixed_used = prefix_len + PICKER_NAME_WIDTH + 2 + right_len + 1;
-            let cwd_max = self.width.saturating_sub(fixed_used).max(8);
+            let cwd_max = width.saturating_sub(fixed_used).max(8);
             let cwd_display = truncate_ellipsis(&entry.meta.cwd, cwd_max);
             let cwd_pad = cwd_max.saturating_sub(cwd_display.chars().count());
 
@@ -435,269 +421,27 @@ impl PickerState {
                     .push_plain(" ".repeat(cwd_pad + 2))
                     .push_styled(&right_meta, "Comment");
             }
-            lines.push(line);
-        }
-
-        let divider = "─".repeat(self.width);
-        lines.push(StyledLine::styled(divider, "FloatBorder"));
-
-        let page_info = format!(" Page {}/{}", range.page + 1, range.total_pages);
-        let hints = "j/k move  h/l page  <CR> switch  q esc ";
-        let footer_gap = self
-            .width
-            .saturating_sub(page_info.chars().count() + hints.chars().count())
-            .max(1);
-        let footer = StyledLine::empty()
-            .push_styled(page_info, "Special")
-            .push_plain(" ".repeat(footer_gap))
-            .push_styled(hints, "Comment");
-        lines.push(footer);
-        lines
-    }
-
-    fn selected_entry(&self) -> Option<&SessionEntry> {
-        let range = paginate(self.entries.len(), self.page, self.page_size);
-        let page_len = range.end.saturating_sub(range.start);
-        if page_len == 0 {
-            return None;
-        }
-        let cursor = clamp_cursor(self.cursor, page_len);
-        self.entries.get(range.start + cursor)
-    }
-
-    fn move_row(&mut self, delta: isize) {
-        let total = self.entries.len();
-        if total == 0 {
-            return;
-        }
-        let range = paginate(total, self.page, self.page_size);
-        let page_len = range.end.saturating_sub(range.start);
-        if page_len == 0 {
-            return;
-        }
-        let size = self.page_size.max(1);
-        let cur = clamp_cursor(self.cursor, page_len);
-        let global = (range.start + cur).min(total - 1);
-        let step = delta.unsigned_abs() % total;
-        let next_global = if delta >= 0 {
-            (global + step) % total
-        } else {
-            (global + total - step) % total
-        };
-        self.page = next_global / size;
-        self.cursor = next_global % size;
-    }
-
-    fn move_page(&mut self, delta: isize) {
-        let range = paginate(self.entries.len(), self.page, self.page_size);
-        if range.total_pages <= 1 {
-            return;
-        }
-        let next_page = if delta >= 0 {
-            range.page.saturating_add(1).min(range.total_pages - 1)
-        } else {
-            range.page.saturating_sub(1)
-        };
-        if next_page != range.page {
-            self.page = next_page;
-            let next_range = paginate(self.entries.len(), self.page, self.page_size);
-            let next_len = next_range.end.saturating_sub(next_range.start);
-            self.cursor = clamp_cursor(self.cursor, next_len);
-        }
-    }
-}
-
-fn render_picker(lua: &Lua, popup: &Popup, state: &PickerState) -> LuaResult<()> {
-    let range = paginate(state.entries.len(), state.page, state.page_size);
-    let page_len = range.end.saturating_sub(range.start);
-    let cursor_row = if page_len == 0 {
-        1
-    } else {
-        clamp_cursor(state.cursor, page_len) + 1
-    };
-    let view = PaneView::from_lines(state.render_lines()).with_cursor_row(cursor_row);
-    popup.set_view(lua, &view)
-}
-
-fn close_picker(lua: &Lua, popup: &Popup, state: &Rc<RefCell<PickerState>>) -> LuaResult<()> {
-    let saved = {
-        let mut st = state.borrow_mut();
-        if st.closed {
-            return Ok(());
-        }
-        st.closed = true;
-        st.saved_cursor.take()
-    };
-    restore_cursor(lua, &saved);
-    popup.close(lua)
-}
-
-pub fn open_picker(lua: &Lua) -> LuaResult<()> {
-    let entries = list_session_entries(lua)?;
-    if entries.is_empty() {
-        return Toast::info(lua, "No saved sessions yet");
-    }
-    let current_path = session_path(lua, None)?;
-    let vp = viewport_rect(lua)?;
-    let max_width = (vp.width - 4).max(36).min(vp.width);
-    let width = PICKER_WIDTH.min(max_width);
-    let max_page = (vp.height - 6).clamp(3, 100);
-    // safe: `max_page` is clamped to `3..=100`, well inside `usize`.
-    let page_size = SESSION_PAGE_SIZE.min(max_page as usize);
-    // safe: `page_size` is at most `SESSION_PAGE_SIZE` (10), well inside `i64`.
-    let height = page_size as i64 + 2;
-    let rect = WinRect {
-        row: ((vp.height - height) / 2).max(1),
-        col: ((vp.width - width) / 2).max(0),
-        width,
-        height,
-    };
-
-    let (init_page, init_cursor) = entries
-        .iter()
-        .position(|e| e.vim_path == current_path)
-        .map_or((0, 0), |idx| (idx / page_size, idx % page_size));
-
-    let total = entries.len();
-    let saved_cursor = hide_cursor(lua).ok().flatten();
-    let mut opts = PopupOpts::default()
-        .with_title(format!("Sessions ({total})"))
-        .focus(true)
-        .cursorline(true);
-    opts.namespace = "nvim_core_session_picker";
-    let popup = Popup::open(lua, rect, opts)?;
-
-    let state = Rc::new(RefCell::new(PickerState {
-        entries,
-        current_path,
-        page_size,
-        // safe: `width` is positive and clamped to viewport columns.
-        width: width as usize,
-        page: init_page,
-        cursor: init_cursor,
-        now_secs: unix_now_secs(),
-        saved_cursor,
-        closed: false,
-    }));
-
-    render_picker(lua, &popup, &state.borrow())?;
-
-    let bind_move = |lhs: &str, delta: isize| -> LuaResult<()> {
-        let p = popup.clone();
-        let st = Rc::clone(&state);
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| {
-                st.borrow_mut().move_row(delta);
-                render_picker(lua, &p, &st.borrow())
-            })?,
-        )
-    };
-    bind_move("j", 1)?;
-    bind_move("<Down>", 1)?;
-    bind_move("k", -1)?;
-    bind_move("<Up>", -1)?;
-
-    let bind_page = |lhs: &str, delta: isize| -> LuaResult<()> {
-        let p = popup.clone();
-        let st = Rc::clone(&state);
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| {
-                st.borrow_mut().move_page(delta);
-                render_picker(lua, &p, &st.borrow())
-            })?,
-        )
-    };
-    bind_page("l", 1)?;
-    bind_page("<Right>", 1)?;
-    bind_page("]", 1)?;
-    bind_page("<PageDown>", 1)?;
-    bind_page("h", -1)?;
-    bind_page("<Left>", -1)?;
-    bind_page("[", -1)?;
-    bind_page("<PageUp>", -1)?;
-
-    {
-        let p = popup.clone();
-        let st = Rc::clone(&state);
-        popup.bind_keymap(
-            lua,
-            "n",
-            "gg",
-            lua.create_function(move |lua, ()| {
-                st.borrow_mut().cursor = 0;
-                render_picker(lua, &p, &st.borrow())
-            })?,
-        )?;
-    }
-    {
-        let p = popup.clone();
-        let st = Rc::clone(&state);
-        popup.bind_keymap(
-            lua,
-            "n",
-            "G",
-            lua.create_function(move |lua, ()| {
-                {
-                    let mut guard = st.borrow_mut();
-                    let range = paginate(guard.entries.len(), guard.page, guard.page_size);
-                    guard.cursor = range.end.saturating_sub(range.start).saturating_sub(1);
-                }
-                render_picker(lua, &p, &st.borrow())
-            })?,
-        )?;
-    }
-
-    {
-        let p = popup.clone();
-        let st = Rc::clone(&state);
-        popup.bind_keymap(
-            lua,
-            "n",
-            "<CR>",
-            lua.create_function(move |lua, ()| {
-                let target = st
-                    .borrow()
-                    .selected_entry()
-                    .map(|e| (e.vim_path.clone(), e.meta.name.clone()));
-                close_picker(lua, &p, &st)?;
-                if let Some((path, name)) = target {
-                    switch_to_vim_path(lua, &path, &name)?;
-                }
-                Ok(())
-            })?,
-        )?;
-    }
-
-    for lhs in ["q", "<Esc>"] {
-        let p = popup.clone();
-        let st = Rc::clone(&state);
-        popup.bind_keymap(
-            lua,
-            "n",
-            lhs,
-            lua.create_function(move |lua, ()| close_picker(lua, &p, &st))?,
-        )?;
-    }
-
-    let api = nvim::api(lua)?;
-    let group = api.create_augroup(lua, "NvimCoreSessionPicker", true)?;
-    let leave_opts = lua.create_table_with_capacity(0, 4)?;
-    leave_opts.set("group", group)?;
-    leave_opts.set("buffer", popup.buf)?;
-    leave_opts.set("once", true)?;
-    let p_leave = popup;
-    let st_leave = state;
-    leave_opts.set(
-        "callback",
-        lua.create_function(move |lua, ()| close_picker(lua, &p_leave, &st_leave))?,
+            line
+        },
     )?;
-    api.create_autocmd("BufLeave", &leave_opts)?;
+
+    let l = list.clone();
+    list.bind_action(
+        lua,
+        "<CR>",
+        lua.create_function(move |lua, ()| {
+            let target = l.selected_index().and_then(|i| {
+                entries
+                    .get(i)
+                    .map(|e| (e.vim_path.clone(), e.meta.name.clone()))
+            });
+            l.close(lua)?;
+            if let Some((path, name)) = target {
+                switch_to_vim_path(lua, &path, &name)?;
+            }
+            Ok(())
+        })?,
+    )?;
     Ok(())
 }
 
