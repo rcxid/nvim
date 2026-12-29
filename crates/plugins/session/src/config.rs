@@ -12,6 +12,10 @@ pub mod keys {
     pub const AUTO_SAVE: SettingKey<bool> = SettingKey::new("auto_save");
     pub const AUTO_RESTORE: SettingKey<bool> = SettingKey::new("auto_restore");
     pub const MIN_BUFFERS: SettingKey<i64> = SettingKey::new("min_buffers");
+    pub const LIST: SettingKey<Vec<String>> = SettingKey::new("list");
+    pub const SAVE: SettingKey<Vec<String>> = SettingKey::new("save");
+    pub const RESTORE: SettingKey<Vec<String>> = SettingKey::new("restore");
+    pub const DELETE: SettingKey<Vec<String>> = SettingKey::new("delete");
 }
 
 /// Returns the settings schema declared by the `session` plugin.
@@ -44,6 +48,42 @@ pub fn plugin_spec() -> PluginSpec {
                 },
                 default: SettingValue::Int(1),
             },
+            SettingItem {
+                key: keys::LIST.key.into(),
+                label: "List sessions".into(),
+                description: "Open the paginated session picker to switch sessions in place.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>pl".into()]),
+            },
+            SettingItem {
+                key: keys::SAVE.key.into(),
+                label: "Save session".into(),
+                description: "Save the current directory session immediately.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>ps".into()]),
+            },
+            SettingItem {
+                key: keys::RESTORE.key.into(),
+                label: "Restore session".into(),
+                description: "Restore the saved session for the current directory.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>pr".into()]),
+            },
+            SettingItem {
+                key: keys::DELETE.key.into(),
+                label: "Delete session".into(),
+                description: "Delete the saved session for the current directory.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>pd".into()]),
+            },
         ],
     }
 }
@@ -57,6 +97,17 @@ mod tests {
         let spec = plugin_spec();
         assert_eq!(spec.id, "session");
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, vec!["auto_save", "auto_restore", "min_buffers"]);
+        assert_eq!(
+            keys,
+            vec![
+                "auto_save",
+                "auto_restore",
+                "min_buffers",
+                "list",
+                "save",
+                "restore",
+                "delete",
+            ]
+        );
     }
 }

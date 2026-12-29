@@ -9,7 +9,7 @@ pub mod ui;
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
-use nvim_sdk::plugin::{CommandSpec, Plugin};
+use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin};
 
 pub struct AgentPlugin;
 
@@ -22,6 +22,15 @@ impl Plugin for AgentPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![
+            ActionSpec::new(keys::TOGGLE.key, ui::toggle),
+            ActionSpec::new(keys::ASK.key, |lua| ui::ask_interactive(lua, None)),
+            ActionSpec::new(keys::CLEAR.key, ui::clear_inner),
+            ActionSpec::new(keys::STOP.key, ui::stop_inner),
+        ]
     }
 
     fn commands() -> Vec<CommandSpec> {

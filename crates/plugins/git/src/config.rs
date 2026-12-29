@@ -17,6 +17,9 @@ pub mod keys {
     pub const STAGE_HUNK: SettingKey<Vec<String>> = SettingKey::new("stage_hunk");
     pub const RESET_HUNK: SettingKey<Vec<String>> = SettingKey::new("reset_hunk");
     pub const BLAME_LINE: SettingKey<Vec<String>> = SettingKey::new("blame_line");
+    pub const STATUS_POPUP: SettingKey<Vec<String>> = SettingKey::new("status_popup");
+    pub const BRANCHES_POPUP: SettingKey<Vec<String>> = SettingKey::new("branches_popup");
+    pub const LOG_POPUP: SettingKey<Vec<String>> = SettingKey::new("log_popup");
 }
 
 /// Returns the settings schema declared by the `git` plugin.
@@ -96,6 +99,33 @@ pub fn plugin_spec() -> PluginSpec {
                 },
                 default: SettingValue::StringList(vec!["<leader>gb".into()]),
             },
+            SettingItem {
+                key: keys::STATUS_POPUP.key.into(),
+                label: "Git status".into(),
+                description: "Open the interactive Git status popup.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>gS".into()]),
+            },
+            SettingItem {
+                key: keys::BRANCHES_POPUP.key.into(),
+                label: "Git branches".into(),
+                description: "Open the interactive Git branch switcher popup.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>gB".into()]),
+            },
+            SettingItem {
+                key: keys::LOG_POPUP.key.into(),
+                label: "Git log".into(),
+                description: "Open the interactive Git commit log popup.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>gL".into()]),
+            },
         ],
     }
 }
@@ -120,6 +150,9 @@ mod tests {
                 "stage_hunk",
                 "reset_hunk",
                 "blame_line",
+                "status_popup",
+                "branches_popup",
+                "log_popup",
             ]
         );
     }

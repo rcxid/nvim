@@ -17,6 +17,10 @@ pub mod keys {
     pub const COOLDOWN_HIDE_IN_HINTS: SettingKey<bool> = SettingKey::new("cooldown_hide_in_hints");
     pub const COOLDOWN_HIDE_IN_COMPLETION: SettingKey<bool> =
         SettingKey::new("cooldown_hide_in_completion");
+    pub const REFRESH: SettingKey<Vec<String>> = SettingKey::new("refresh");
+    pub const UPGRADE: SettingKey<Vec<String>> = SettingKey::new("upgrade");
+    pub const UPGRADE_ALL: SettingKey<Vec<String>> = SettingKey::new("upgrade_all");
+    pub const SORT: SettingKey<Vec<String>> = SettingKey::new("sort");
 }
 
 /// Returns the settings schema declared by the `crates` plugin.
@@ -85,6 +89,42 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(true),
             },
+            SettingItem {
+                key: keys::REFRESH.key.into(),
+                label: "Refresh crates".into(),
+                description: "Refresh Cargo index hints for open Cargo.toml buffers.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>rr".into()]),
+            },
+            SettingItem {
+                key: keys::UPGRADE.key.into(),
+                label: "Upgrade crate".into(),
+                description: "Upgrade the dependency under the cursor.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>ru".into()]),
+            },
+            SettingItem {
+                key: keys::UPGRADE_ALL.key.into(),
+                label: "Upgrade all crates".into(),
+                description: "Upgrade all compatible dependencies in the current Cargo.toml.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>ra".into()]),
+            },
+            SettingItem {
+                key: keys::SORT.key.into(),
+                label: "Sort dependencies".into(),
+                description: "Alphabetically sort dependency sections in Cargo.toml.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>rs".into()]),
+            },
         ],
     }
 }
@@ -108,6 +148,10 @@ mod tests {
                 "workspace_hints",
                 "cooldown_hide_in_hints",
                 "cooldown_hide_in_completion",
+                "refresh",
+                "upgrade",
+                "upgrade_all",
+                "sort",
             ]
         );
     }

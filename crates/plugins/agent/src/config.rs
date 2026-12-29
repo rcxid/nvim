@@ -17,6 +17,10 @@ pub mod keys {
     pub const MAX_STEPS: SettingKey<i64> = SettingKey::new("max_steps");
     pub const AUTO_APPROVE_READ: SettingKey<bool> = SettingKey::new("auto_approve_read");
     pub const PANEL_WIDTH: SettingKey<i64> = SettingKey::new("panel_width");
+    pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
+    pub const ASK: SettingKey<Vec<String>> = SettingKey::new("ask");
+    pub const CLEAR: SettingKey<Vec<String>> = SettingKey::new("clear");
+    pub const STOP: SettingKey<Vec<String>> = SettingKey::new("stop");
 }
 
 /// Returns the settings schema declared by the `agent` plugin.
@@ -95,6 +99,42 @@ pub fn plugin_spec() -> PluginSpec {
                 },
                 default: SettingValue::Int(52),
             },
+            SettingItem {
+                key: keys::TOGGLE.key.into(),
+                label: "Toggle agent".into(),
+                description: "Toggle the right-side Code Agent panel.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>at".into()]),
+            },
+            SettingItem {
+                key: keys::ASK.key.into(),
+                label: "Ask agent".into(),
+                description: "Open interactive prompt to ask the Code Agent.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>aa".into()]),
+            },
+            SettingItem {
+                key: keys::CLEAR.key.into(),
+                label: "Clear agent".into(),
+                description: "Clear the current Agent conversation history.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>ac".into()]),
+            },
+            SettingItem {
+                key: keys::STOP.key.into(),
+                label: "Stop agent".into(),
+                description: "Stop the currently running Agent task.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>as".into()]),
+            },
         ],
     }
 }
@@ -119,6 +159,10 @@ mod tests {
                 "max_steps",
                 "auto_approve_read",
                 "panel_width",
+                "toggle",
+                "ask",
+                "clear",
+                "stop",
             ]
         );
     }

@@ -12,6 +12,9 @@ pub mod keys {
     pub const ENABLED: SettingKey<bool> = SettingKey::new("enabled");
     pub const LANGUAGES: SettingKey<Vec<String>> = SettingKey::new("languages");
     pub const FOLD: SettingKey<bool> = SettingKey::new("fold");
+    pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
+    pub const STATUS: SettingKey<Vec<String>> = SettingKey::new("status");
+    pub const INSTALL: SettingKey<Vec<String>> = SettingKey::new("install");
 }
 
 /// Returns the settings schema declared by the `treesitter` plugin.
@@ -44,6 +47,33 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(false),
             },
+            SettingItem {
+                key: keys::TOGGLE.key.into(),
+                label: "Toggle treesitter".into(),
+                description: "Toggle vim.treesitter highlighting for the current buffer.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>zt".into()]),
+            },
+            SettingItem {
+                key: keys::STATUS.key.into(),
+                label: "Treesitter status".into(),
+                description: "Show Tree-sitter parser status for the current buffer.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>zs".into()]),
+            },
+            SettingItem {
+                key: keys::INSTALL.key.into(),
+                label: "Install parser".into(),
+                description: "Install a curated Tree-sitter parser interactively.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>zi".into()]),
+            },
         ],
     }
 }
@@ -57,6 +87,16 @@ mod tests {
         let spec = plugin_spec();
         assert_eq!(spec.id, "treesitter");
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, vec!["enabled", "languages", "fold"]);
+        assert_eq!(
+            keys,
+            vec![
+                "enabled",
+                "languages",
+                "fold",
+                "toggle",
+                "status",
+                "install"
+            ]
+        );
     }
 }

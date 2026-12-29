@@ -11,6 +11,7 @@ pub mod keys {
 
     pub const ENABLED: SettingKey<bool> = SettingKey::new("enabled");
     pub const CHAR: SettingKey<String> = SettingKey::new("char");
+    pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
 }
 
 /// Returns the settings schema declared by the `indent_line` plugin.
@@ -33,6 +34,15 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::String,
                 default: SettingValue::String("▏".into()),
             },
+            SettingItem {
+                key: keys::TOGGLE.key.into(),
+                label: "Toggle indent line".into(),
+                description: "Toggle vertical indentation guides.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>ui".into()]),
+            },
         ],
     }
 }
@@ -46,6 +56,6 @@ mod tests {
         let spec = plugin_spec();
         assert_eq!(spec.id, "indent_line");
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, vec!["enabled", "char"]);
+        assert_eq!(keys, vec!["enabled", "char", "toggle"]);
     }
 }

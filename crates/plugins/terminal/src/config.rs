@@ -14,6 +14,10 @@ pub mod keys {
     pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
     pub const TOGGLE_FLOAT: SettingKey<Vec<String>> = SettingKey::new("toggle_float");
     pub const TOGGLE_BOTTOM: SettingKey<Vec<String>> = SettingKey::new("toggle_bottom");
+    pub const LIST: SettingKey<Vec<String>> = SettingKey::new("list");
+    pub const NEW: SettingKey<Vec<String>> = SettingKey::new("new");
+    pub const PREV: SettingKey<Vec<String>> = SettingKey::new("prev");
+    pub const CLOSE: SettingKey<Vec<String>> = SettingKey::new("close");
     pub const FLOAT_WIDTH: SettingKey<i64> = SettingKey::new("float_width");
     pub const FLOAT_HEIGHT: SettingKey<i64> = SettingKey::new("float_height");
     pub const BOTTOM_HEIGHT: SettingKey<i64> = SettingKey::new("bottom_height");
@@ -70,6 +74,42 @@ pub fn plugin_spec() -> PluginSpec {
                     modes: vec!["n".into()],
                 },
                 default: SettingValue::StringList(vec!["<leader>tb".into()]),
+            },
+            SettingItem {
+                key: keys::LIST.key.into(),
+                label: "List terminals".into(),
+                description: "List and manage terminal instances.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>tl".into()]),
+            },
+            SettingItem {
+                key: keys::NEW.key.into(),
+                label: "New terminal".into(),
+                description: "Create a new terminal instance.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>tn".into()]),
+            },
+            SettingItem {
+                key: keys::PREV.key.into(),
+                label: "Prev terminal".into(),
+                description: "Switch to the previous terminal instance.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>tp".into()]),
+            },
+            SettingItem {
+                key: keys::CLOSE.key.into(),
+                label: "Close terminal".into(),
+                description: "Close the active terminal instance (with confirmation).".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>tc".into()]),
             },
             SettingItem {
                 key: keys::FLOAT_WIDTH.key.into(),
@@ -129,6 +169,10 @@ mod tests {
                 "toggle",
                 "toggle_float",
                 "toggle_bottom",
+                "list",
+                "new",
+                "prev",
+                "close",
                 "float_width",
                 "float_height",
                 "bottom_height",

@@ -40,6 +40,10 @@ impl Plugin for TerminalPlugin {
             ActionSpec::new(keys::TOGGLE.key, ui::toggle),
             ActionSpec::new(keys::TOGGLE_FLOAT.key, ui::toggle_float),
             ActionSpec::new(keys::TOGGLE_BOTTOM.key, ui::toggle_bottom),
+            ActionSpec::new(keys::LIST.key, ui::list_instances),
+            ActionSpec::new(keys::NEW.key, |lua| ui::new_instance(lua, None)),
+            ActionSpec::new(keys::PREV.key, ui::prev_instance),
+            ActionSpec::new(keys::CLOSE.key, ui::close_active),
         ]
     }
 

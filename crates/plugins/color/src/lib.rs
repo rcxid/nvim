@@ -7,7 +7,7 @@ pub mod ui;
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
-use nvim_sdk::plugin::{CommandSpec, Plugin};
+use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin};
 
 pub struct ColorPlugin;
 
@@ -16,6 +16,14 @@ impl Plugin for ColorPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![
+            ActionSpec::new(keys::TOGGLE.key, ui::cmd_toggle),
+            ActionSpec::new(keys::CYCLE_MODE.key, |lua| ui::cmd_mode(lua, None)),
+            ActionSpec::new(keys::CONVERT.key, |lua| ui::cmd_convert(lua, None)),
+        ]
     }
 
     fn commands() -> Vec<CommandSpec> {

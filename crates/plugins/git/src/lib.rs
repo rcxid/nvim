@@ -33,6 +33,9 @@ impl Plugin for GitPlugin {
             ActionSpec::new(keys::STAGE_HUNK.key, ui::stage_hunk),
             ActionSpec::new(keys::RESET_HUNK.key, ui::reset_hunk),
             ActionSpec::new(keys::BLAME_LINE.key, ui::blame_popup),
+            ActionSpec::new(keys::STATUS_POPUP.key, panels::open_status),
+            ActionSpec::new(keys::BRANCHES_POPUP.key, panels::open_branches),
+            ActionSpec::new(keys::LOG_POPUP.key, panels::open_log),
         ]
     }
 

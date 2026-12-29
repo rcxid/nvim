@@ -7,7 +7,7 @@ pub mod ui;
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
-use nvim_sdk::plugin::{CommandSpec, Plugin};
+use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin};
 
 pub struct ImPlugin;
 
@@ -16,6 +16,14 @@ impl Plugin for ImPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![
+            ActionSpec::new(keys::TOGGLE.key, ui::cmd_toggle),
+            ActionSpec::new(keys::SWITCH_DEFAULT.key, ui::cmd_switch_default),
+            ActionSpec::new(keys::CURRENT.key, ui::cmd_current),
+        ]
     }
 
     fn commands() -> Vec<CommandSpec> {

@@ -13,6 +13,7 @@ pub mod keys {
     pub const CURVE: SettingKey<String> = SettingKey::new("curve");
     pub const RESET_MS: SettingKey<i64> = SettingKey::new("reset_ms");
     pub const MAX_STEP: SettingKey<i64> = SettingKey::new("max_step");
+    pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
 }
 
 /// Returns the settings schema declared by the `accel_jk` plugin.
@@ -57,6 +58,15 @@ pub fn plugin_spec() -> PluginSpec {
                 },
                 default: SettingValue::Int(5),
             },
+            SettingItem {
+                key: keys::TOGGLE.key.into(),
+                label: "Toggle accel j/k".into(),
+                description: "Toggle accelerated j/k cursor movement.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>uj".into()]),
+            },
         ],
     }
 }
@@ -70,6 +80,9 @@ mod tests {
         let spec = plugin_spec();
         assert_eq!(spec.id, "accel_jk");
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, vec!["enabled", "curve", "reset_ms", "max_step"]);
+        assert_eq!(
+            keys,
+            vec!["enabled", "curve", "reset_ms", "max_step", "toggle"]
+        );
     }
 }

@@ -9,7 +9,7 @@ pub use core::session_file_name;
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
-use nvim_sdk::plugin::{CommandSpec, Plugin};
+use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin};
 
 pub struct SessionPlugin;
 
@@ -22,6 +22,15 @@ impl Plugin for SessionPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![
+            ActionSpec::new(keys::LIST.key, ui::open_picker),
+            ActionSpec::new(keys::SAVE.key, ui::cmd_save),
+            ActionSpec::new(keys::RESTORE.key, ui::cmd_restore),
+            ActionSpec::new(keys::DELETE.key, ui::cmd_delete),
+        ]
     }
 
     fn commands() -> Vec<CommandSpec> {

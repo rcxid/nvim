@@ -13,6 +13,7 @@ pub mod keys {
     pub const SKIP_NEXT: SettingKey<bool> = SettingKey::new("skip_next");
     pub const DELETE_PAIR: SettingKey<bool> = SettingKey::new("delete_pair");
     pub const EXPAND_CR: SettingKey<bool> = SettingKey::new("expand_cr");
+    pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
 }
 
 /// Returns the settings schema declared by the `autopairs` plugin.
@@ -52,6 +53,15 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(true),
             },
+            SettingItem {
+                key: keys::TOGGLE.key.into(),
+                label: "Toggle autopairs".into(),
+                description: "Toggle automatic bracket and quote pairing.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>ua".into()]),
+            },
         ],
     }
 }
@@ -67,7 +77,7 @@ mod tests {
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
         assert_eq!(
             keys,
-            vec!["enabled", "skip_next", "delete_pair", "expand_cr"]
+            vec!["enabled", "skip_next", "delete_pair", "expand_cr", "toggle"]
         );
     }
 }

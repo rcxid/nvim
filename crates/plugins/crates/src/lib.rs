@@ -10,7 +10,7 @@ pub mod workspace;
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
-use nvim_sdk::plugin::{CommandSpec, Plugin};
+use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin};
 
 pub struct CratesPlugin;
 
@@ -23,6 +23,15 @@ impl Plugin for CratesPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn actions() -> Vec<ActionSpec> {
+        vec![
+            ActionSpec::new(keys::REFRESH.key, ui::refresh_current),
+            ActionSpec::new(keys::UPGRADE.key, ui::upgrade_current),
+            ActionSpec::new(keys::UPGRADE_ALL.key, ui::upgrade_all),
+            ActionSpec::new(keys::SORT.key, ui::sort_current),
+        ]
     }
 
     fn commands() -> Vec<CommandSpec> {

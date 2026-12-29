@@ -12,6 +12,9 @@ pub mod keys {
     pub const ENABLED: SettingKey<bool> = SettingKey::new("enabled");
     pub const DEFAULT_IM: SettingKey<String> = SettingKey::new("default_im");
     pub const RESTORE_ON_INSERT: SettingKey<bool> = SettingKey::new("restore_on_insert");
+    pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
+    pub const SWITCH_DEFAULT: SettingKey<Vec<String>> = SettingKey::new("switch_default");
+    pub const CURRENT: SettingKey<Vec<String>> = SettingKey::new("current");
 }
 
 /// Returns the settings schema declared by the `im` plugin.
@@ -46,6 +49,33 @@ pub fn plugin_spec() -> PluginSpec {
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(false),
             },
+            SettingItem {
+                key: keys::TOGGLE.key.into(),
+                label: "Toggle auto switch".into(),
+                description: "Toggle automatic English input source switching.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>it".into()]),
+            },
+            SettingItem {
+                key: keys::SWITCH_DEFAULT.key.into(),
+                label: "Switch to default IM".into(),
+                description: "Switch immediately to the default English input source.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>is".into()]),
+            },
+            SettingItem {
+                key: keys::CURRENT.key.into(),
+                label: "Show current IM".into(),
+                description: "Show current and detected default input source IDs.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>ic".into()]),
+            },
         ],
     }
 }
@@ -59,7 +89,17 @@ mod tests {
         let spec = plugin_spec();
         assert_eq!(spec.id, "im");
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, vec!["enabled", "default_im", "restore_on_insert"]);
+        assert_eq!(
+            keys,
+            vec![
+                "enabled",
+                "default_im",
+                "restore_on_insert",
+                "toggle",
+                "switch_default",
+                "current",
+            ]
+        );
         assert_eq!(spec.settings[0].default, SettingValue::Bool(false));
         assert_eq!(spec.settings[2].default, SettingValue::Bool(false));
     }
