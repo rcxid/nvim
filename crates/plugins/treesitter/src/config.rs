@@ -12,6 +12,8 @@ pub mod keys {
     pub const ENABLED: SettingKey<bool> = SettingKey::new("enabled");
     pub const LANGUAGES: SettingKey<Vec<String>> = SettingKey::new("languages");
     pub const FOLD: SettingKey<bool> = SettingKey::new("fold");
+    pub const CONTEXT_ENABLED: SettingKey<bool> = SettingKey::new("context_enabled");
+    pub const CONTEXT_MAX_LINES: SettingKey<i64> = SettingKey::new("context_max_lines");
     pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
     pub const STATUS: SettingKey<Vec<String>> = SettingKey::new("status");
     pub const INSTALL: SettingKey<Vec<String>> = SettingKey::new("install");
@@ -46,6 +48,24 @@ pub fn plugin_spec() -> PluginSpec {
                 description: "Use vim.treesitter.foldexpr() for buffer folds when enabled.".into(),
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(false),
+            },
+            SettingItem {
+                key: keys::CONTEXT_ENABLED.key.into(),
+                label: "Sticky context".into(),
+                description: "Pin enclosing scope headers at the top of the window while scrolling."
+                    .into(),
+                kind: SettingKind::Bool,
+                default: SettingValue::Bool(true),
+            },
+            SettingItem {
+                key: keys::CONTEXT_MAX_LINES.key.into(),
+                label: "Context max lines".into(),
+                description: "Maximum number of sticky context header lines to display.".into(),
+                kind: SettingKind::Int {
+                    min: Some(1),
+                    max: Some(8),
+                },
+                default: SettingValue::Int(3),
             },
             SettingItem {
                 key: keys::TOGGLE.key.into(),
@@ -93,6 +113,8 @@ mod tests {
                 "enabled",
                 "languages",
                 "fold",
+                "context_enabled",
+                "context_max_lines",
                 "toggle",
                 "status",
                 "install"

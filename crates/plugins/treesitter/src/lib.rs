@@ -1,6 +1,7 @@
 //! Built-in `vim.treesitter` management plugin for `nvim_core`.
 
 pub mod config;
+pub mod context;
 pub mod installer;
 pub mod registry;
 pub mod ui;

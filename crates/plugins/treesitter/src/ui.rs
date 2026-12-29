@@ -457,6 +457,7 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     for buf in bufs {
         let _ = start_for_buf(lua, buf);
     }
+    crate::context::setup(lua)?;
     Ok(())
 }
 

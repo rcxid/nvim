@@ -132,6 +132,7 @@ pub struct NvimApi {
     vim_v: LuaTable,
     ts_start: LuaFunction,
     ts_stop: LuaFunction,
+    ts_get_node: LuaFunction,
     ts_lang_get_lang: LuaFunction,
     ts_lang_inspect: LuaFunction,
     ts_highlighter_active: LuaTable,
@@ -237,6 +238,7 @@ impl NvimApi {
             vim_v: vim.get("v")?,
             ts_start: treesitter.get("start")?,
             ts_stop: treesitter.get("stop")?,
+            ts_get_node: treesitter.get("get_node")?,
             ts_lang_get_lang: ts_lang.get("get_lang")?,
             ts_lang_inspect: ts_lang.get("inspect")?,
             ts_highlighter_active: ts_highlighter.get("active")?,
@@ -712,6 +714,20 @@ impl NvimApi {
         self.ts_highlighter_active
             .get::<LuaValue>(buf)
             .is_ok_and(|v| !matches!(v, LuaValue::Nil))
+    }
+
+    pub fn treesitter_get_node(
+        &self,
+        lua: &Lua,
+        buf: i64,
+        row0: i64,
+        col0: i64,
+    ) -> LuaResult<LuaValue> {
+        let pos = lua.create_sequence_from([row0, col0])?;
+        let opts = lua.create_table_with_capacity(0, 2)?;
+        opts.set("bufnr", buf)?;
+        opts.set("pos", pos)?;
+        self.ts_get_node.call(opts)
     }
 
     pub fn rtp_prepend(&self, path: &str) -> LuaResult<()> {
