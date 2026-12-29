@@ -1,7 +1,28 @@
 //! Unified plugin contract and zero-overhead static registry entry.
 
 use mlua::prelude::*;
-use nvim_core_types::{dock::DockItemSpec, settings::PluginSpec};
+use nvim_core_types::{
+    dock::DockItemSpec,
+    settings::{PluginSpec, SettingValue},
+};
+
+/// Declarative conditional visibility rule published by a plugin via `Plugin::visibility()`.
+#[derive(Debug, Clone)]
+pub struct VisibilitySpec {
+    pub key: &'static str,
+    pub depends_on_key: &'static str,
+    pub equals: SettingValue,
+}
+
+impl VisibilitySpec {
+    pub fn when_str(key: &'static str, depends_on_key: &'static str, equals: &str) -> Self {
+        Self {
+            key,
+            depends_on_key,
+            equals: SettingValue::String(equals.to_string()),
+        }
+    }
+}
 
 /// Declarative Rust action handler published by a plugin via `Plugin::actions()`.
 #[derive(Clone, Copy)]
@@ -92,6 +113,10 @@ pub trait Plugin {
         Vec::new()
     }
 
+    fn visibility() -> Vec<VisibilitySpec> {
+        Vec::new()
+    }
+
     fn settings(lua: &Lua) -> crate::settings::PluginSettings<'_> {
         crate::settings::PluginSettings::new(lua, Self::NAME)
     }
@@ -105,6 +130,7 @@ pub struct ModuleEntry {
     pub dock_items: fn() -> Vec<DockItemSpec>,
     pub actions: fn() -> Vec<ActionSpec>,
     pub commands: fn() -> Vec<CommandSpec>,
+    pub visibility: fn() -> Vec<VisibilitySpec>,
 }
 
 impl ModuleEntry {
@@ -116,6 +142,7 @@ impl ModuleEntry {
             dock_items: P::dock_items,
             actions: P::actions,
             commands: P::commands,
+            visibility: P::visibility,
         }
     }
 }

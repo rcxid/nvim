@@ -78,38 +78,16 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
         dock_info_ids,
     )?;
 
-    // Register conditional visibility rules for Agent backend-specific settings.
-    let cli_val = nvim_core_types::settings::SettingValue::String("cli".into());
-    let custom_val = nvim_core_types::settings::SettingValue::String("custom".into());
-    let http_val = nvim_core_types::settings::SettingValue::String("http".into());
-    nvim_sdk::settings::register_visibility(
-        lua,
-        nvim_agent::PLUGIN_ID,
-        nvim_agent::keys::CLI_PRESET.key,
-        nvim_agent::keys::BACKEND.key,
-        cli_val,
-    )?;
-    nvim_sdk::settings::register_visibility(
-        lua,
-        nvim_agent::PLUGIN_ID,
-        nvim_agent::keys::CLI_CMD.key,
-        nvim_agent::keys::CLI_PRESET.key,
-        custom_val,
-    )?;
-    for key in [
-        nvim_agent::keys::BASE_URL.key,
-        nvim_agent::keys::MODEL.key,
-        nvim_agent::keys::API_KEY_ENV.key,
-        nvim_agent::keys::MAX_STEPS.key,
-        nvim_agent::keys::AUTO_APPROVE_READ.key,
-    ] {
-        nvim_sdk::settings::register_visibility(
-            lua,
-            nvim_agent::PLUGIN_ID,
-            key,
-            nvim_agent::keys::BACKEND.key,
-            http_val.clone(),
-        )?;
+    for entry in MODULES {
+        for rule in (entry.visibility)() {
+            nvim_sdk::settings::register_visibility(
+                lua,
+                entry.name,
+                rule.key,
+                rule.depends_on_key,
+                rule.equals,
+            )?;
+        }
     }
 
     let mut actions = Vec::new();

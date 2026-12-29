@@ -9,7 +9,7 @@ pub mod ui;
 pub use config::{PLUGIN_ID, keys, plugin_spec};
 use mlua::prelude::*;
 use nvim_core_types::settings::PluginSpec;
-use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin};
+use nvim_sdk::plugin::{ActionSpec, CommandSpec, Plugin, VisibilitySpec};
 
 pub struct AgentPlugin;
 
@@ -22,6 +22,18 @@ impl Plugin for AgentPlugin {
 
     fn schema() -> Option<PluginSpec> {
         Some(config::plugin_spec())
+    }
+
+    fn visibility() -> Vec<VisibilitySpec> {
+        vec![
+            VisibilitySpec::when_str(keys::CLI_PRESET.key, keys::BACKEND.key, "cli"),
+            VisibilitySpec::when_str(keys::CLI_CMD.key, keys::CLI_PRESET.key, "custom"),
+            VisibilitySpec::when_str(keys::BASE_URL.key, keys::BACKEND.key, "http"),
+            VisibilitySpec::when_str(keys::MODEL.key, keys::BACKEND.key, "http"),
+            VisibilitySpec::when_str(keys::API_KEY_ENV.key, keys::BACKEND.key, "http"),
+            VisibilitySpec::when_str(keys::MAX_STEPS.key, keys::BACKEND.key, "http"),
+            VisibilitySpec::when_str(keys::AUTO_APPROVE_READ.key, keys::BACKEND.key, "http"),
+        ]
     }
 
     fn actions() -> Vec<ActionSpec> {
