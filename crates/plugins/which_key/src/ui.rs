@@ -101,23 +101,30 @@ fn open_hint_popup(lua: &Lua, prefix: &[String], hints: &[HintEntry]) -> LuaResu
 }
 
 pub fn show_for_leader(lua: &Lua) -> LuaResult<()> {
+    show_for_prefix(lua, "<leader>")
+}
+
+pub fn show_for_prefix(lua: &Lua, raw_prefix: &str) -> LuaResult<()> {
     let api = nvim::api(lua)?;
     let buf = api.get_current_buf()?;
-    let leader_tok = api.normalize_lhs("<leader>")?;
+    let prefix_tok = api.normalize_lhs(raw_prefix)?;
     drop(api);
 
     let mappings = collect_normal_mappings(lua, buf)?;
-    let mut prefix = vec![leader_tok];
+    let mut prefix = vec![prefix_tok];
 
     loop {
         let hints = collect_hints(&mappings, &prefix);
         if hints.is_empty() {
-            if prefix.len() == 1 {
-                return Toast::info(lua, "No <leader> keymaps registered");
-            }
             let seq = prefix.join("");
             if has_exact_mapping(&mappings, &prefix) {
                 let _ = nvim::api(lua)?.feedkeys(&seq, "m", true);
+            } else if prefix.len() > 1 {
+                let _ = nvim::api(lua)?.feedkeys(&seq, "n", true);
+            } else if raw_prefix == "<leader>" {
+                return Toast::info(lua, "No <leader> keymaps registered");
+            } else {
+                let _ = nvim::api(lua)?.feedkeys(raw_prefix, "n", true);
             }
             return Ok(());
         }
@@ -145,13 +152,38 @@ pub fn show_for_leader(lua: &Lua) -> LuaResult<()> {
 
         let next_hints = collect_hints(&mappings, &prefix);
         if next_hints.is_empty() {
-            if has_exact_mapping(&mappings, &prefix) {
-                let seq = prefix.join("");
-                let _ = nvim::api(lua)?.feedkeys(&seq, "m", true);
-            }
+            let seq = prefix.join("");
+            let mode = if has_exact_mapping(&mappings, &prefix) {
+                "m"
+            } else {
+                "n"
+            };
+            let _ = nvim::api(lua)?.feedkeys(&seq, mode, true);
             return Ok(());
         }
     }
+}
+
+fn bind_prefix(lua: &Lua, prefix: &str) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let opts = lua.create_table_with_capacity(0, 2)?;
+    opts.set("silent", true)?;
+    opts.set("desc", format!("Show {prefix} keymap hints"))?;
+    let owned = prefix.to_string();
+    api.keymap_set(
+        "n",
+        prefix,
+        lua.create_function(move |lua, ()| {
+            if WhichKeyPlugin::settings(lua).get(crate::keys::ENABLED) {
+                show_for_prefix(lua, &owned)?;
+            } else if owned != "<leader>" {
+                let _ = nvim::api(lua)?.feedkeys(&owned, "n", true);
+            }
+            Ok(())
+        })?,
+        &opts,
+    )?;
+    Ok(())
 }
 
 pub fn setup_inner(lua: &Lua) -> LuaResult<()> {
@@ -163,20 +195,17 @@ pub fn setup_inner(lua: &Lua) -> LuaResult<()> {
         st.setup_done = true;
     }
 
-    let api = nvim::api(lua)?;
-    let opts = lua.create_table_with_capacity(0, 2)?;
-    opts.set("silent", true)?;
-    opts.set("desc", "Show leader keymap hints")?;
-    api.keymap_set(
-        "n",
-        "<leader>",
-        lua.create_function(|lua, ()| {
-            if WhichKeyPlugin::settings(lua).get(crate::keys::ENABLED) {
-                show_for_leader(lua)?;
-            }
-            Ok(())
-        })?,
-        &opts,
-    )?;
+    bind_prefix(lua, "<leader>")?;
+
+    let extra = WhichKeyPlugin::settings(lua).get(crate::keys::PREFIXES);
+    let mut seen = vec!["<leader>".to_string()];
+    for p in extra {
+        let trimmed = p.trim();
+        if trimmed.is_empty() || seen.iter().any(|s| s == trimmed) {
+            continue;
+        }
+        seen.push(trimmed.to_string());
+        bind_prefix(lua, trimmed)?;
+    }
     Ok(())
 }

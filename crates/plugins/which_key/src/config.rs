@@ -11,6 +11,7 @@ pub mod keys {
 
     pub const ENABLED: SettingKey<bool> = SettingKey::new("enabled");
     pub const COLUMNS: SettingKey<i64> = SettingKey::new("columns");
+    pub const PREFIXES: SettingKey<Vec<String>> = SettingKey::new("prefixes");
 }
 
 /// Returns the settings schema declared by the `which_key` plugin.
@@ -22,7 +23,8 @@ pub fn plugin_spec() -> PluginSpec {
             SettingItem {
                 key: keys::ENABLED.key.into(),
                 label: "Enabled".into(),
-                description: "Show keymap hints popup when pausing after <leader>.".into(),
+                description: "Show keymap hints popup when pausing after <leader> or prefixes."
+                    .into(),
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(true),
             },
@@ -35,6 +37,13 @@ pub fn plugin_spec() -> PluginSpec {
                     max: Some(6),
                 },
                 default: SettingValue::Int(3),
+            },
+            SettingItem {
+                key: keys::PREFIXES.key.into(),
+                label: "Extra prefixes".into(),
+                description: "Additional normal-mode prefix keys that trigger keymap hints.".into(),
+                kind: SettingKind::StringList,
+                default: SettingValue::StringList(vec!["g".into(), "[".into(), "]".into()]),
             },
         ],
     }
@@ -49,6 +58,6 @@ mod tests {
         let spec = plugin_spec();
         assert_eq!(spec.id, "which_key");
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, vec!["enabled", "columns"]);
+        assert_eq!(keys, vec!["enabled", "columns", "prefixes"]);
     }
 }
