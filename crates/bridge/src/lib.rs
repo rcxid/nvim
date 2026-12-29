@@ -30,14 +30,15 @@ const MODULES: &[ModuleEntry] = &[
     ModuleEntry::of::<nvim_which_key::WhichKeyPlugin>(),
 ];
 
-#[mlua::lua_module]
-fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
+fn register_schemas(lua: &Lua) -> LuaResult<()> {
     let schemas: Vec<PluginSpec> = MODULES
         .iter()
         .filter_map(|entry| (entry.schema)())
         .collect();
-    nvim_sdk::settings::register_schemas(lua, schemas)?;
+    nvim_sdk::settings::register_schemas(lua, schemas)
+}
 
+fn register_dock(lua: &Lua) -> LuaResult<()> {
     let dock_items: Vec<nvim_core_types::dock::DockItemSpec> = MODULES
         .iter()
         .flat_map(|entry| (entry.dock_items)())
@@ -53,31 +54,32 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
         .map(|it| it.id.to_string())
         .collect();
     nvim_sdk::dock::register_items(lua, dock_items)?;
-    nvim_sdk::settings::register_options(
-        lua,
-        nvim_dock::PLUGIN_ID,
+    for key in [
         nvim_dock::keys::LEFT_ITEMS.key,
-        dock_action_ids.clone(),
-    )?;
-    nvim_sdk::settings::register_options(
-        lua,
-        nvim_dock::PLUGIN_ID,
         nvim_dock::keys::RIGHT_ITEMS.key,
-        dock_action_ids,
-    )?;
-    nvim_sdk::settings::register_options(
-        lua,
-        nvim_dock::PLUGIN_ID,
+    ] {
+        nvim_sdk::settings::register_options(
+            lua,
+            nvim_dock::PLUGIN_ID,
+            key,
+            dock_action_ids.clone(),
+        )?;
+    }
+    for key in [
         nvim_dock::keys::INFO_LEFT_ITEMS.key,
-        dock_info_ids.clone(),
-    )?;
-    nvim_sdk::settings::register_options(
-        lua,
-        nvim_dock::PLUGIN_ID,
         nvim_dock::keys::INFO_RIGHT_ITEMS.key,
-        dock_info_ids,
-    )?;
+    ] {
+        nvim_sdk::settings::register_options(
+            lua,
+            nvim_dock::PLUGIN_ID,
+            key,
+            dock_info_ids.clone(),
+        )?;
+    }
+    Ok(())
+}
 
+fn register_visibility_rules(lua: &Lua) -> LuaResult<()> {
     for entry in MODULES {
         for rule in (entry.visibility)() {
             nvim_sdk::settings::register_visibility(
@@ -89,7 +91,10 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
             )?;
         }
     }
+    Ok(())
+}
 
+fn register_actions(lua: &Lua) -> LuaResult<()> {
     let mut actions = Vec::new();
     for entry in MODULES {
         for spec in (entry.actions)() {
@@ -99,8 +104,10 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
             });
         }
     }
-    nvim_sdk::settings::register_actions(lua, actions)?;
+    nvim_sdk::settings::register_actions(lua, actions)
+}
 
+fn register_commands(lua: &Lua) -> LuaResult<()> {
     let api = nvim_sdk::nvim::api(lua)?;
     for entry in MODULES {
         for cmd in (entry.commands)() {
@@ -120,7 +127,10 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
             )?;
         }
     }
+    Ok(())
+}
 
+fn build_exports(lua: &Lua) -> LuaResult<LuaTable> {
     let exports = lua.create_table()?;
     exports.set("version", nvim_core_types::version())?;
     exports.set(
@@ -147,6 +157,15 @@ fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
         })?,
     )?;
     exports.set_metatable(Some(mt))?;
-
     Ok(exports)
+}
+
+#[mlua::lua_module]
+fn nvim_core(lua: &Lua) -> LuaResult<LuaTable> {
+    register_schemas(lua)?;
+    register_dock(lua)?;
+    register_visibility_rules(lua)?;
+    register_actions(lua)?;
+    register_commands(lua)?;
+    build_exports(lua)
 }
