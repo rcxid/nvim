@@ -36,6 +36,7 @@ nvim_settings_ui = { path = "crates/plugins/settings_ui" }
 nvim_tabline = { path = "crates/plugins/tabline" }
 nvim_terminal = { path = "crates/plugins/terminal" }
 nvim_theme = { path = "crates/plugins/theme" }
+nvim_todo = { path = "crates/plugins/todo" }
 nvim_tree = { path = "crates/plugins/tree" }
 nvim_treesitter = { path = "crates/plugins/treesitter" }
 nvim_ui = { path = "crates/ui" }

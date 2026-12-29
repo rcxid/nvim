@@ -21,5 +21,6 @@ core.git.setup()
 core.im.setup()
 core.indent_line.setup()
 core.color.setup()
+core.todo.setup()
 core.which_key.setup()
 

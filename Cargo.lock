@@ -334,6 +334,7 @@ dependencies = [
  "nvim_tabline",
  "nvim_terminal",
  "nvim_theme",
+ "nvim_todo",
  "nvim_tree",
  "nvim_treesitter",
  "nvim_ui",
@@ -489,6 +490,16 @@ dependencies = [
 
 [[package]]
 name = "nvim_theme"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
+ "nvim_ui",
+]
+
+[[package]]
+name = "nvim_todo"
 version = "0.1.0"
 dependencies = [
  "mlua",

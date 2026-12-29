@@ -25,6 +25,7 @@ const MODULES: &[ModuleEntry] = &[
     ModuleEntry::of::<nvim_tabline::TablinePlugin>(),
     ModuleEntry::of::<nvim_terminal::TerminalPlugin>(),
     ModuleEntry::of::<nvim_theme::ThemePlugin>(),
+    ModuleEntry::of::<nvim_todo::TodoPlugin>(),
     ModuleEntry::of::<nvim_tree::TreePlugin>(),
     ModuleEntry::of::<nvim_treesitter::TreesitterPlugin>(),
     ModuleEntry::of::<nvim_which_key::WhichKeyPlugin>(),
