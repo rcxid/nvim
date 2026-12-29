@@ -12,5 +12,6 @@ opt.smartcase = true
 opt.signcolumn = "yes"
 opt.termguicolors = true
 opt.updatetime = 250
+opt.timeoutlen = 300
 opt.clipboard = "unnamedplus"
 opt.fillchars:append({ eob = " " })
