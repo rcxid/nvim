@@ -10,6 +10,7 @@ pub mod keys {
     use nvim_core_types::settings::SettingKey;
 
     pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
+    pub const REVEAL: SettingKey<Vec<String>> = SettingKey::new("reveal");
     pub const WIDTH: SettingKey<i64> = SettingKey::new("width");
     pub const SHOW_HIDDEN: SettingKey<bool> = SettingKey::new("show_hidden");
     pub const GIT_STATUS: SettingKey<bool> = SettingKey::new("git_status");
@@ -30,6 +31,16 @@ pub fn plugin_spec() -> PluginSpec {
                     modes: vec!["n".into()],
                 },
                 default: SettingValue::StringList(vec!["<leader>et".into()]),
+            },
+            SettingItem {
+                key: keys::REVEAL.key.into(),
+                label: "Reveal file".into(),
+                description: "Expand ancestors and focus the current buffer file in the tree."
+                    .into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>er".into()]),
             },
             SettingItem {
                 key: keys::WIDTH.key.into(),
@@ -80,7 +91,14 @@ mod tests {
         let keys: Vec<&str> = spec.settings.iter().map(|i| i.key.as_str()).collect();
         assert_eq!(
             keys,
-            vec!["toggle", "width", "show_hidden", "git_status", "auto_open"]
+            vec![
+                "toggle",
+                "reveal",
+                "width",
+                "show_hidden",
+                "git_status",
+                "auto_open"
+            ]
         );
     }
 }

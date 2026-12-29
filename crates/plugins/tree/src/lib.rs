@@ -35,14 +35,24 @@ impl Plugin for TreePlugin {
     }
 
     fn actions() -> Vec<ActionSpec> {
-        vec![ActionSpec::new(keys::TOGGLE.key, ui::toggle)]
+        vec![
+            ActionSpec::new(keys::TOGGLE.key, ui::toggle),
+            ActionSpec::new(keys::REVEAL.key, ui::reveal_current_file),
+        ]
     }
 
     fn commands() -> Vec<CommandSpec> {
-        vec![CommandSpec::simple(
-            "NvimCoreTree",
-            "Toggle nvim_core project file tree",
-            |lua, _| ui::toggle(lua),
-        )]
+        vec![
+            CommandSpec::simple(
+                "NvimCoreTree",
+                "Toggle nvim_core project file tree",
+                |lua, _| ui::toggle(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreTreeReveal",
+                "Reveal current file in nvim_core project file tree",
+                |lua, _| ui::reveal_current_file(lua),
+            ),
+        ]
     }
 }

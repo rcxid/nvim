@@ -925,6 +925,108 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     Ok(())
 }
 
+fn collect_ancestor_dirs(root: &Path, target: &Path) -> Option<Vec<String>> {
+    if !target.starts_with(root) {
+        return None;
+    }
+    let mut dirs = Vec::new();
+    let mut cur = target.parent();
+    while let Some(dir) = cur {
+        if dir == root || !dir.starts_with(root) {
+            break;
+        }
+        dirs.push(dir.to_string_lossy().into_owned());
+        cur = dir.parent();
+    }
+    Some(dirs)
+}
+
+pub fn reveal_current_file(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let cur_buf = api.get_current_buf()?;
+    let buf_name = api.buf_get_name(cur_buf)?;
+    let tree_buf = nvim::state_ref::<TreeState>(lua)?.buf;
+    if tree_buf == Some(cur_buf) || buf_name.is_empty() {
+        return Toast::info(lua, "No file buffer to reveal");
+    }
+    let target_raw = Path::new(&buf_name);
+    if !target_raw.exists() {
+        return Toast::info(lua, "Current buffer file does not exist on disk");
+    }
+    let cwd = api.getcwd()?;
+    drop(api);
+
+    if !is_open_inner(lua)? {
+        open_inner(lua, Some(cwd.clone()))?;
+    }
+
+    let root_str = nvim::state_ref::<TreeState>(lua)?
+        .root
+        .clone()
+        .unwrap_or(cwd);
+    let root_canon =
+        std::fs::canonicalize(&root_str).unwrap_or_else(|_| Path::new(&root_str).to_path_buf());
+    let target_canon =
+        std::fs::canonicalize(target_raw).unwrap_or_else(|_| target_raw.to_path_buf());
+
+    let Some(ancestors) = collect_ancestor_dirs(&root_canon, &target_canon) else {
+        return Toast::info(lua, "Current file is outside the tree root");
+    };
+
+    // Match the exact string form used by `build_tree` (non-canonicalized root prefix).
+    let target_rel = target_canon
+        .strip_prefix(&root_canon)
+        .ok()
+        .map(|rel| Path::new(&root_str).join(rel));
+
+    {
+        let mut st = nvim::state_mut::<TreeState>(lua)?;
+        st.root_expanded = true;
+        if let Some(rel_target) = target_rel.as_deref() {
+            let mut cur = rel_target.parent();
+            while let Some(dir) = cur {
+                if dir == Path::new(&root_str) || !dir.starts_with(&root_str) {
+                    break;
+                }
+                st.expanded.insert(dir.to_string_lossy().into_owned());
+                cur = dir.parent();
+            }
+        } else {
+            for dir in ancestors {
+                st.expanded.insert(dir);
+            }
+        }
+    }
+
+    refresh_inner(lua)?;
+
+    let target_norm = target_canon.to_string_lossy().replace('\\', "/");
+    let target_rel_norm = target_rel
+        .as_deref()
+        .map(|p| p.to_string_lossy().replace('\\', "/"));
+
+    let (win_opt, row_opt) = {
+        let st = nvim::state_ref::<TreeState>(lua)?;
+        let row = st.nodes.iter().position(|n| {
+            let n_norm = n.path.replace('\\', "/");
+            n_norm == target_norm || target_rel_norm.as_deref() == Some(n_norm.as_str())
+        });
+        (st.win, row.map(|i| i + 1))
+    };
+
+    if let (Some(win), Some(row)) = (win_opt, row_opt) {
+        let api = nvim::api(lua)?;
+        if api.win_is_valid(win)? {
+            api.set_current_win(win)?;
+            let row_i64 = i64::try_from(row).unwrap_or(1).max(1);
+            api.win_set_cursor(lua, win, row_i64, 0)?;
+        }
+    } else {
+        Toast::info(lua, "File is hidden; press H in tree to show hidden files")?;
+    }
+    Ok(())
+}
+
 pub fn toggle(lua: &Lua) -> LuaResult<()> {
     if is_open_inner(lua)? {
         close_inner(lua)
@@ -1007,6 +1109,10 @@ pub fn build(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
     tbl.set("close", lua.create_function(|lua, ()| close_inner(lua))?)?;
     tbl.set("toggle", lua.create_function(|lua, ()| toggle(lua))?)?;
+    tbl.set(
+        "reveal",
+        lua.create_function(|lua, ()| reveal_current_file(lua))?,
+    )?;
     tbl.set(
         "refresh",
         lua.create_function(|lua, ()| refresh_inner(lua))?,
