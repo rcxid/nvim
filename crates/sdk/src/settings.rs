@@ -345,6 +345,11 @@ pub fn set_value(
     if save {
         let _ = save_inner(lua)?;
     }
+    if let Ok(api) = nvim::api(lua) {
+        let _ = api.cmd(&format!(
+            "silent! doautocmd <nomodeline> User NvimCoreSettingsChanged_{plugin_id}"
+        ));
+    }
     Ok(())
 }
 

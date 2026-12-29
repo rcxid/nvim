@@ -144,7 +144,6 @@ pub fn refresh_all(lua: &Lua) -> LuaResult<()> {
 pub fn cmd_toggle(lua: &Lua) -> LuaResult<()> {
     let next = !ColorPlugin::settings(lua).get(crate::keys::ENABLED);
     ColorPlugin::settings(lua).set(crate::keys::ENABLED, next, true)?;
-    refresh_all(lua)?;
     let state = if next { "enabled" } else { "disabled" };
     Toast::info(lua, &format!("Color preview {state}"))
 }
@@ -168,8 +167,6 @@ pub fn cmd_mode(lua: &Lua, arg: Option<String>) -> LuaResult<()> {
         },
     };
     ColorPlugin::settings(lua).set(crate::keys::MODE, next.to_string(), true)?;
-    nvim::state_mut::<ColorState>(lua)?.defined_hls.clear();
-    refresh_all(lua)?;
     Toast::info(lua, &format!("Color preview mode -> {next}"))
 }
 
@@ -211,6 +208,22 @@ pub fn setup_inner(lua: &Lua) -> LuaResult<()> {
         })?,
     )?;
     api.create_autocmd("ColorScheme", &cs_opts)?;
+
+    let cfg_opts = lua.create_table_with_capacity(0, 3)?;
+    cfg_opts.set("group", group)?;
+    cfg_opts.set(
+        "pattern",
+        format!("NvimCoreSettingsChanged_{}", crate::PLUGIN_ID),
+    )?;
+    cfg_opts.set(
+        "callback",
+        lua.create_function(|lua, ()| {
+            nvim::state_mut::<ColorState>(lua)?.defined_hls.clear();
+            let _ = refresh_all(lua);
+            Ok(())
+        })?,
+    )?;
+    api.create_autocmd("User", &cfg_opts)?;
 
     let cur = api.get_current_buf()?;
     drop(api);
