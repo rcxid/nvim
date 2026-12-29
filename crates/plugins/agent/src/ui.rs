@@ -8,7 +8,7 @@ use nvim_sdk::{
     panel::{self, PanelEntry, PanelSlot},
     plugin::Plugin,
 };
-use nvim_ui::components::{Input, InputOpts, Toast};
+use nvim_ui::components::{Input, InputOpts, Menu, MenuOpts, Toast};
 
 use crate::{
     AgentPlugin,
@@ -59,7 +59,8 @@ fn backend_label(lua: &Lua) -> String {
             format!("http: {model}")
         }
     } else {
-        let cmd = settings.get(keys::CLI_CMD);
+        let preset = settings.get(keys::CLI_PRESET);
+        let cmd = cli::resolve_preset_cmd(&preset, &settings.get(keys::CLI_CMD));
         let prog = cmd.split_whitespace().next().unwrap_or("cli");
         format!("cli: {prog}")
     }
@@ -367,12 +368,14 @@ pub fn ask_with_prompt(lua: &Lua, prompt: &str, line_range: Option<(i64, i64)>) 
             "agent: http backend is planned for M3; switch `agent.backend` to `cli`",
         );
     }
-    let cli_cmd = settings.get(keys::CLI_CMD);
+    let preset = settings.get(keys::CLI_PRESET);
+    let cli_cmd = cli::resolve_preset_cmd(&preset, &settings.get(keys::CLI_CMD));
     let ctx = context::collect_editor_context(lua, line_range)?;
     if ctx.skipped_sensitive {
         let _ = Toast::warn(lua, "agent: skipped sensitive file context");
     }
-    let full_prompt = context::compose_prompt(trimmed, &ctx);
+    let history = nvim::state_ref::<AgentState>(lua)?.messages.clone();
+    let full_prompt = context::compose_prompt_with_history(trimmed, &ctx, &history);
     let cwd = nvim::api(lua)?.getcwd().ok();
 
     open_inner(lua)?;
@@ -394,6 +397,28 @@ pub fn ask_interactive(lua: &Lua, line_range: Option<(i64, i64)>) -> LuaResult<(
     let cb =
         lua.create_function(move |lua, input: String| ask_with_prompt(lua, &input, line_range))?;
     let _ = Input::prompt(lua, InputOpts::default().with_title("Ask Agent"), cb)?;
+    Ok(())
+}
+
+pub fn select_preset(lua: &Lua) -> LuaResult<()> {
+    let current = AgentPlugin::settings(lua).get(keys::CLI_PRESET);
+    let presets = vec![
+        "codex".to_string(),
+        "gemini".to_string(),
+        "custom".to_string(),
+    ];
+    let on_choice = lua.create_function(|lua, choice: String| {
+        AgentPlugin::settings(lua).set(keys::CLI_PRESET, choice.clone(), true)?;
+        let _ = render_panel(lua);
+        Toast::success(lua, &format!("Agent CLI preset -> {choice}"))
+    })?;
+    let _ = Menu::select(
+        lua,
+        presets,
+        Some(current.as_str()),
+        MenuOpts::default().with_title("Agent CLI Preset"),
+        on_choice,
+    )?;
     Ok(())
 }
 

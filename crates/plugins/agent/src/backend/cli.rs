@@ -32,6 +32,15 @@ pub fn parse_cli_command(cmd: &str) -> Option<ParsedCliCmd> {
     Some(ParsedCliCmd { program, args })
 }
 
+/// Resolve the effective CLI command for a named preset (`codex` / `gemini` / `custom`).
+pub fn resolve_preset_cmd(preset: &str, custom_cmd: &str) -> String {
+    match preset {
+        "codex" => "codex exec -".to_string(),
+        "gemini" => "gemini -p -".to_string(),
+        _ => custom_cmd.trim().to_string(),
+    }
+}
+
 /// Spawn `cli_cmd` in the background, send `prompt` to stdin, and stream stdout via `AgentEvent`.
 pub fn spawn_cli_job(cli_cmd: &str, prompt: String, cwd: Option<String>) -> AgentJob {
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -173,6 +182,16 @@ mod tests {
                 program: "codex".to_string(),
                 args: vec!["exec".to_string(), "-".to_string()],
             })
+        );
+    }
+
+    #[test]
+    fn resolve_preset_cmd_maps_codex_gemini_and_custom() {
+        assert_eq!(resolve_preset_cmd("codex", "my-cli"), "codex exec -");
+        assert_eq!(resolve_preset_cmd("gemini", "my-cli"), "gemini -p -");
+        assert_eq!(
+            resolve_preset_cmd("custom", "  my-cli --flag "),
+            "my-cli --flag"
         );
     }
 }

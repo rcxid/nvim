@@ -28,6 +28,7 @@ impl Plugin for AgentPlugin {
         vec![
             ActionSpec::new(keys::TOGGLE.key, ui::toggle),
             ActionSpec::new(keys::ASK.key, |lua| ui::ask_interactive(lua, None)),
+            ActionSpec::new(keys::PRESET.key, ui::select_preset),
             ActionSpec::new(keys::CLEAR.key, ui::clear_inner),
             ActionSpec::new(keys::STOP.key, ui::stop_inner),
         ]
@@ -70,6 +71,11 @@ impl Plugin for AgentPlugin {
                 "NvimCoreAgentClear",
                 "Clear the current Agent conversation history",
                 |lua, _| ui::clear_inner(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreAgentPreset",
+                "Switch Agent CLI preset (codex, gemini, custom)",
+                |lua, _| ui::select_preset(lua),
             ),
         ]
     }

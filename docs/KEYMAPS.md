@@ -21,7 +21,7 @@
 ### 新增规范前缀
 - [x] **`p` — `session`**：`<leader>pl` List / `<leader>ps` Save / `<leader>pr` Restore / `<leader>pd` Delete
 - [x] **`g` — `git`（M4 弹窗）**：`<leader>gS` Status / `<leader>gB` Branches / `<leader>gL` Log
-- [x] **`a` — `agent`**：`<leader>at` Toggle / `<leader>aa` Ask / `<leader>ac` Clear / `<leader>as` Stop
+- [x] **`a` — `agent`**：`<leader>at` Toggle / `<leader>aa` Ask / `<leader>ap` Preset / `<leader>ac` Clear / `<leader>as` Stop
 - [x] **`c` — `color`**：`<leader>ct` Toggle / `<leader>cm` Mode / `<leader>cc` Convert
 - [x] **`i` — `im`**：`<leader>it` Toggle / `<leader>is` Switch default / `<leader>ic` Current
 - [x] **`r` — `crates`**：`<leader>rr` Refresh / `<leader>ru` Upgrade / `<leader>ra` UpgradeAll / `<leader>rs` Sort

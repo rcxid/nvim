@@ -10,6 +10,7 @@ pub mod keys {
     use nvim_core_types::settings::SettingKey;
 
     pub const BACKEND: SettingKey<String> = SettingKey::new("backend");
+    pub const CLI_PRESET: SettingKey<String> = SettingKey::new("cli_preset");
     pub const CLI_CMD: SettingKey<String> = SettingKey::new("cli_cmd");
     pub const BASE_URL: SettingKey<String> = SettingKey::new("base_url");
     pub const MODEL: SettingKey<String> = SettingKey::new("model");
@@ -19,6 +20,7 @@ pub mod keys {
     pub const PANEL_WIDTH: SettingKey<i64> = SettingKey::new("panel_width");
     pub const TOGGLE: SettingKey<Vec<String>> = SettingKey::new("toggle");
     pub const ASK: SettingKey<Vec<String>> = SettingKey::new("ask");
+    pub const PRESET: SettingKey<Vec<String>> = SettingKey::new("preset");
     pub const CLEAR: SettingKey<Vec<String>> = SettingKey::new("clear");
     pub const STOP: SettingKey<Vec<String>> = SettingKey::new("stop");
 }
@@ -40,10 +42,20 @@ pub fn plugin_spec() -> PluginSpec {
                 default: SettingValue::String("cli".into()),
             },
             SettingItem {
+                key: keys::CLI_PRESET.key.into(),
+                label: "CLI preset".into(),
+                description: "Built-in CLI preset (`codex`, `gemini`, or `custom` using cli_cmd)."
+                    .into(),
+                kind: SettingKind::Enum {
+                    options: vec!["codex".into(), "gemini".into(), "custom".into()],
+                },
+                default: SettingValue::String("codex".into()),
+            },
+            SettingItem {
                 key: keys::CLI_CMD.key.into(),
                 label: "CLI command".into(),
                 description:
-                    "Command invoked by CliBackend (reads prompt from stdin, streams stdout)."
+                    "Custom command invoked when `cli_preset` is `custom` (reads prompt from stdin)."
                         .into(),
                 kind: SettingKind::String,
                 default: SettingValue::String("codex exec -".into()),
@@ -118,6 +130,15 @@ pub fn plugin_spec() -> PluginSpec {
                 default: SettingValue::StringList(vec!["<leader>aa".into()]),
             },
             SettingItem {
+                key: keys::PRESET.key.into(),
+                label: "CLI preset".into(),
+                description: "Switch between codex, gemini, and custom CLI presets.".into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>ap".into()]),
+            },
+            SettingItem {
                 key: keys::CLEAR.key.into(),
                 label: "Clear agent".into(),
                 description: "Clear the current Agent conversation history.".into(),
@@ -152,6 +173,7 @@ mod tests {
             keys,
             vec![
                 "backend",
+                "cli_preset",
                 "cli_cmd",
                 "base_url",
                 "model",
@@ -161,6 +183,7 @@ mod tests {
                 "panel_width",
                 "toggle",
                 "ask",
+                "preset",
                 "clear",
                 "stop",
             ]

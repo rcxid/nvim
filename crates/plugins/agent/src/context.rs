@@ -45,7 +45,37 @@ pub fn is_sensitive_path(path: &str) -> bool {
 
 /// Compose the final prompt sent to the backend with optional editor context.
 pub fn compose_prompt(user_prompt: &str, ctx: &EditorContext) -> String {
+    compose_prompt_with_history(user_prompt, ctx, &[])
+}
+
+/// Compose the final prompt including recent conversation history and optional editor context.
+pub fn compose_prompt_with_history(
+    user_prompt: &str,
+    ctx: &EditorContext,
+    history: &[crate::protocol::AgentMessage],
+) -> String {
     let mut parts = Vec::new();
+    let recent: Vec<&crate::protocol::AgentMessage> = history
+        .iter()
+        .filter(|m| !m.content.trim().is_empty())
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if !recent.is_empty() {
+        parts.push("Conversation history:".to_string());
+        for msg in recent {
+            let role = match msg.role {
+                crate::protocol::AgentRole::User => "User",
+                crate::protocol::AgentRole::Assistant => "Assistant",
+                crate::protocol::AgentRole::System => "System",
+            };
+            parts.push(format!("{role}: {}", msg.content.trim()));
+        }
+        parts.push(String::new());
+    }
     if let Some(path) = &ctx.path {
         let mut header = format!("Context file: {path}");
         if !ctx.filetype.is_empty() {
