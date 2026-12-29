@@ -10,11 +10,13 @@ pub mod keys {
     use nvim_core_types::settings::SettingKey;
 
     pub const ENABLE_GUTTER: SettingKey<bool> = SettingKey::new("enable_gutter");
+    pub const INLINE_BLAME: SettingKey<bool> = SettingKey::new("inline_blame");
     pub const NEXT_HUNK: SettingKey<Vec<String>> = SettingKey::new("next_hunk");
     pub const PREV_HUNK: SettingKey<Vec<String>> = SettingKey::new("prev_hunk");
     pub const PREVIEW_HUNK: SettingKey<Vec<String>> = SettingKey::new("preview_hunk");
     pub const STAGE_HUNK: SettingKey<Vec<String>> = SettingKey::new("stage_hunk");
     pub const RESET_HUNK: SettingKey<Vec<String>> = SettingKey::new("reset_hunk");
+    pub const BLAME_LINE: SettingKey<Vec<String>> = SettingKey::new("blame_line");
 }
 
 /// Returns the settings schema declared by the `git` plugin.
@@ -29,6 +31,13 @@ pub fn plugin_spec() -> PluginSpec {
                 description: "Show git add/change/delete indicators in the signcolumn.".into(),
                 kind: SettingKind::Bool,
                 default: SettingValue::Bool(true),
+            },
+            SettingItem {
+                key: keys::INLINE_BLAME.key.into(),
+                label: "Inline blame".into(),
+                description: "Show current line git blame virtual text on CursorHold.".into(),
+                kind: SettingKind::Bool,
+                default: SettingValue::Bool(false),
             },
             SettingItem {
                 key: keys::NEXT_HUNK.key.into(),
@@ -77,6 +86,16 @@ pub fn plugin_spec() -> PluginSpec {
                 },
                 default: SettingValue::StringList(vec!["<leader>gr".into()]),
             },
+            SettingItem {
+                key: keys::BLAME_LINE.key.into(),
+                label: "Blame line".into(),
+                description: "Show git blame details for the current line in a floating window."
+                    .into(),
+                kind: SettingKind::Keymap {
+                    modes: vec!["n".into()],
+                },
+                default: SettingValue::StringList(vec!["<leader>gb".into()]),
+            },
         ],
     }
 }
@@ -94,11 +113,13 @@ mod tests {
             keys,
             vec![
                 "enable_gutter",
+                "inline_blame",
                 "next_hunk",
                 "prev_hunk",
                 "preview_hunk",
                 "stage_hunk",
-                "reset_hunk"
+                "reset_hunk",
+                "blame_line",
             ]
         );
     }

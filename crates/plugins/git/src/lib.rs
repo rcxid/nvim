@@ -1,6 +1,7 @@
 //! Lightweight Git status, branch, signcolumn gutter, and hunk navigation plugin for `nvim_core`.
 
 pub mod actions;
+pub mod blame;
 pub mod config;
 pub mod core;
 pub mod diff;
@@ -29,6 +30,7 @@ impl Plugin for GitPlugin {
             ActionSpec::new(keys::PREVIEW_HUNK.key, ui::preview_hunk),
             ActionSpec::new(keys::STAGE_HUNK.key, ui::stage_hunk),
             ActionSpec::new(keys::RESET_HUNK.key, ui::reset_hunk),
+            ActionSpec::new(keys::BLAME_LINE.key, ui::blame_popup),
         ]
     }
 
@@ -68,6 +70,11 @@ impl Plugin for GitPlugin {
                 "NvimCoreGitResetHunk",
                 "Reset the git hunk under the cursor",
                 |lua, _| ui::reset_hunk(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitBlame",
+                "Show git blame details for the current line",
+                |lua, _| ui::blame_popup(lua),
             ),
         ]
     }
@@ -124,6 +131,10 @@ impl Plugin for GitPlugin {
         tbl.set(
             "reset_hunk",
             lua.create_function(|lua, ()| ui::reset_hunk(lua))?,
+        )?;
+        tbl.set(
+            "blame",
+            lua.create_function(|lua, ()| ui::blame_popup(lua))?,
         )?;
         Ok(tbl)
     }

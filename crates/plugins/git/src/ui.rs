@@ -1,6 +1,10 @@
 //! Signcolumn git gutter rendering and hunk navigation (`M1`).
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use mlua::prelude::*;
 use nvim_core_types::render::StyledLine;
@@ -16,10 +20,12 @@ use crate::{
     actions::{
         apply_patch_cached, build_hunk_patch, compute_reset_range, hunk_at_line, resolve_repo_file,
     },
+    blame::{blame_line, format_inline_blame, format_relative_age},
     diff::{Hunk, HunkKind, diff_buffer_against_head},
 };
 
 const NS_NAME: &str = "nvim_core_git_gutter";
+const BLAME_NS_NAME: &str = "nvim_core_git_blame";
 const HL_ADD: &str = "NvimCoreGitAdd";
 const HL_CHANGE: &str = "NvimCoreGitChange";
 const HL_DELETE: &str = "NvimCoreGitDelete";
@@ -28,6 +34,7 @@ const HL_DELETE: &str = "NvimCoreGitDelete";
 struct GitState {
     setup_done: bool,
     ns: Option<i64>,
+    blame_ns: Option<i64>,
     gutter_override: Option<bool>,
     hunks: HashMap<i64, Vec<Hunk>>,
 }
@@ -333,6 +340,146 @@ pub fn reset_hunk(lua: &Lua) -> LuaResult<()> {
     Toast::success(lua, "Hunk reset (undo with u)")
 }
 
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn ensure_blame_ns(lua: &Lua) -> LuaResult<i64> {
+    if let Some(ns) = nvim::state_ref::<GitState>(lua)?.blame_ns {
+        return Ok(ns);
+    }
+    let ns = nvim::api(lua)?.create_namespace(BLAME_NS_NAME)?;
+    nvim::state_mut::<GitState>(lua)?.blame_ns = Some(ns);
+    Ok(ns)
+}
+
+fn clear_inline_blame(lua: &Lua, buf: i64) -> LuaResult<()> {
+    let ns = ensure_blame_ns(lua)?;
+    let api = nvim::api(lua)?;
+    if api.buf_is_valid(buf).unwrap_or(false) {
+        let _ = api.buf_clear_namespace(buf, ns, 0, -1);
+    }
+    Ok(())
+}
+
+fn update_inline_blame(lua: &Lua) -> LuaResult<()> {
+    let buf = nvim::api(lua)?.get_current_buf()?;
+    if !GitPlugin::settings(lua).get(crate::keys::INLINE_BLAME) {
+        return clear_inline_blame(lua, buf);
+    }
+    let ns = ensure_blame_ns(lua)?;
+    let api = nvim::api(lua)?;
+    let buftype = api.get_buf_option_str(lua, buf, "buftype")?;
+    if !buftype.is_empty() {
+        let _ = api.buf_clear_namespace(buf, ns, 0, -1);
+        return Ok(());
+    }
+    let name = api.buf_get_name(buf)?;
+    let win = api.get_current_win()?;
+    let row = usize::try_from(api.win_get_cursor(win)?.row)
+        .unwrap_or(1)
+        .max(1);
+    let _ = api.buf_clear_namespace(buf, ns, 0, -1);
+    drop(api);
+
+    if name.is_empty() || !Path::new(&name).is_file() {
+        return Ok(());
+    }
+    let Some(info) = blame_line(Path::new(&name), row) else {
+        return Ok(());
+    };
+    let text = format_inline_blame(&info, unix_now_secs());
+    let row0 = i64::try_from(row.saturating_sub(1)).unwrap_or(0);
+    let _ = nvim::api(lua)?.buf_set_extmark_eol(lua, buf, ns, row0, &text, "Comment");
+    Ok(())
+}
+
+pub fn blame_popup(lua: &Lua) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let buf = api.get_current_buf()?;
+    let name = api.buf_get_name(buf)?;
+    let win = api.get_current_win()?;
+    let row = usize::try_from(api.win_get_cursor(win)?.row)
+        .unwrap_or(1)
+        .max(1);
+    drop(api);
+
+    if name.is_empty() || !Path::new(&name).is_file() {
+        return Toast::info(lua, "No file on disk to blame");
+    }
+    let Some(info) = blame_line(Path::new(&name), row) else {
+        return Toast::info(lua, "No git blame info for this line");
+    };
+
+    let lines = if info.is_uncommitted {
+        vec![StyledLine::styled("Not Committed Yet", "DiagnosticWarn")]
+    } else {
+        let age = format_relative_age(info.time, unix_now_secs());
+        let mut out = vec![
+            StyledLine::plain("Commit: ").push_styled(info.sha, "Special"),
+            StyledLine::plain("Author: ").push_styled(info.author, "Title"),
+        ];
+        if !age.is_empty() {
+            out.push(StyledLine::plain("When:   ").push_styled(age, "Comment"));
+        }
+        if !info.summary.is_empty() {
+            out.push(StyledLine::plain(""));
+            out.push(StyledLine::plain(info.summary));
+        }
+        out
+    };
+
+    let vp = viewport_rect(lua)?;
+    let max_len = lines
+        .iter()
+        .flat_map(StyledLine::spans)
+        .map(|s| s.text.chars().count())
+        .max()
+        .unwrap_or(28);
+    let width = i64::try_from(max_len + 2)
+        .unwrap_or(60)
+        .clamp(30, (vp.width - 4).max(30));
+    let height = i64::try_from(lines.len())
+        .unwrap_or(1)
+        .clamp(1, (vp.height - 6).max(3));
+    let rect = WinRect {
+        row: ((vp.height - height) / 2).max(1),
+        col: ((vp.width - width) / 2).max(0),
+        width,
+        height,
+    };
+
+    let mut opts = PopupOpts::default().with_title("Git Blame").focus(true);
+    opts.namespace = "nvim_core_git_blame_popup";
+    let popup = Popup::open(lua, rect, opts)?;
+    popup.set_view(lua, &PaneView::from_lines(lines))?;
+    for lhs in ["q", "<Esc>"] {
+        let p = popup.clone();
+        popup.bind_keymap(
+            lua,
+            "n",
+            lhs,
+            lua.create_function(move |lua, ()| p.close(lua))?,
+        )?;
+    }
+    let api = nvim::api(lua)?;
+    let group = api.create_augroup(lua, "NvimCoreGitBlamePopup", true)?;
+    let leave_opts = lua.create_table_with_capacity(0, 4)?;
+    leave_opts.set("group", group)?;
+    leave_opts.set("buffer", popup.buf)?;
+    leave_opts.set("once", true)?;
+    let p_leave = popup;
+    leave_opts.set(
+        "callback",
+        lua.create_function(move |lua, ()| p_leave.close(lua))?,
+    )?;
+    api.create_autocmd("BufLeave", &leave_opts)?;
+    Ok(())
+}
+
 pub fn toggle_gutter(lua: &Lua) -> LuaResult<()> {
     let next = !gutter_enabled(lua);
     nvim::state_mut::<GitState>(lua)?.gutter_override = Some(next);
@@ -377,6 +524,48 @@ pub fn setup_inner(lua: &Lua) -> LuaResult<()> {
     ] {
         api.create_autocmd(event, &opts)?;
     }
+
+    let hold_opts = lua.create_table_with_capacity(0, 2)?;
+    hold_opts.set("group", group)?;
+    hold_opts.set(
+        "callback",
+        lua.create_function(|lua, ()| {
+            let _ = update_inline_blame(lua);
+            Ok(())
+        })?,
+    )?;
+    api.create_autocmd("CursorHold", &hold_opts)?;
+
+    let move_opts = lua.create_table_with_capacity(0, 2)?;
+    move_opts.set("group", group)?;
+    move_opts.set(
+        "callback",
+        lua.create_function(|lua, ev: LuaTable| {
+            let buf: i64 = ev.get("buf")?;
+            let _ = clear_inline_blame(lua, buf);
+            Ok(())
+        })?,
+    )?;
+    api.create_autocmd("CursorMoved", &move_opts)?;
+
+    let cfg_opts = lua.create_table_with_capacity(0, 3)?;
+    cfg_opts.set("group", group)?;
+    cfg_opts.set(
+        "pattern",
+        format!("NvimCoreSettingsChanged_{}", crate::PLUGIN_ID),
+    )?;
+    cfg_opts.set(
+        "callback",
+        lua.create_function(|lua, ()| {
+            let bufs = nvim::api(lua)?.list_bufs()?;
+            for buf in bufs {
+                let _ = refresh_buf(lua, buf);
+            }
+            let _ = update_inline_blame(lua);
+            Ok(())
+        })?,
+    )?;
+    api.create_autocmd("User", &cfg_opts)?;
     drop(api);
 
     let _ = refresh_current(lua);
