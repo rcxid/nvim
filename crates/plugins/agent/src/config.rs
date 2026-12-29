@@ -58,7 +58,7 @@ pub fn plugin_spec() -> PluginSpec {
                     "Custom command invoked when `cli_preset` is `custom` (reads prompt from stdin)."
                         .into(),
                 kind: SettingKind::String,
-                default: SettingValue::String("codex exec -".into()),
+                default: SettingValue::String(String::new()),
             },
             SettingItem {
                 key: keys::BASE_URL.key.into(),
@@ -131,7 +131,7 @@ pub fn plugin_spec() -> PluginSpec {
             },
             SettingItem {
                 key: keys::PRESET.key.into(),
-                label: "CLI preset".into(),
+                label: "Switch CLI preset".into(),
                 description: "Switch between codex, gemini, and custom CLI presets.".into(),
                 kind: SettingKind::Keymap {
                     modes: vec!["n".into()],

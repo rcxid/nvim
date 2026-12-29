@@ -75,11 +75,19 @@ pub struct RegisteredAction {
     pub handler: fn(&Lua) -> LuaResult<()>,
 }
 
+/// Conditional visibility rule for hiding plugin-specific settings in `settings_ui`.
+#[derive(Debug, Clone)]
+pub struct VisibilityRule {
+    pub depends_on_key: String,
+    pub equals: SettingValue,
+}
+
 #[derive(Default)]
 struct SettingsState {
     schemas: Vec<PluginSpec>,
     overrides: HashMap<String, HashMap<String, SettingValue>>,
     options: HashMap<String, Vec<String>>,
+    visibility: HashMap<String, VisibilityRule>,
     rust_actions: HashMap<String, fn(&Lua) -> LuaResult<()>>,
     actions: HashMap<String, LuaFunction>,
     bound_keymaps: Vec<BoundKeymap>,
@@ -117,6 +125,36 @@ pub fn register_options(
 pub fn get_options(lua: &Lua, plugin_id: &str, key: &str) -> Option<Vec<String>> {
     let st = nvim::state_ref::<SettingsState>(lua).ok()?;
     st.options.get(&format!("{plugin_id}.{key}")).cloned()
+}
+
+/// Hide `plugin_id.key` in Settings UI unless `plugin_id.<depends_on_key> == equals`.
+pub fn register_visibility(
+    lua: &Lua,
+    plugin_id: &str,
+    key: &str,
+    depends_on_key: &str,
+    equals: SettingValue,
+) -> LuaResult<()> {
+    let mut st = nvim::state_mut::<SettingsState>(lua)?;
+    st.visibility.insert(
+        format!("{plugin_id}.{key}"),
+        VisibilityRule {
+            depends_on_key: depends_on_key.to_string(),
+            equals,
+        },
+    );
+    Ok(())
+}
+
+/// Check whether `plugin_id.key` should be shown according to registered visibility rules.
+pub fn is_visible(lua: &Lua, plugin_id: &str, key: &str) -> bool {
+    let rule = nvim::state_ref::<SettingsState>(lua)
+        .ok()
+        .and_then(|st| st.visibility.get(&format!("{plugin_id}.{key}")).cloned());
+    let Some(rule) = rule else {
+        return true;
+    };
+    get_value(lua, plugin_id, &rule.depends_on_key).as_ref() == Some(&rule.equals)
 }
 
 pub fn collect_schemas(lua: &Lua) -> Vec<PluginSpec> {

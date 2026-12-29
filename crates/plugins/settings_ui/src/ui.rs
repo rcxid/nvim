@@ -294,6 +294,9 @@ fn render_left(lua: &Lua, preserve_cursor: bool) -> LuaResult<()> {
         entries.push(Some(Entry::Header { spec: spec.clone() }));
 
         for item in &spec.settings {
+            if !nvim_sdk::settings::is_visible(lua, &spec.id, &item.key) {
+                continue;
+            }
             let value = setting_get(lua, &spec.id, &item.key)?;
             let modified = value != item.default;
             let val_str = format_value(&value, &item.kind);
