@@ -11,7 +11,8 @@ use crate::{
     TablinePlugin,
     config::keys,
     core::{
-        TabItem, TabRange, TablineConfig, compose_tabline, escape_statusline, find_hovered_buf,
+        TabItem, TabRange, TablineConfig, compose_tabline_with_width, escape_statusline,
+        find_hovered_buf,
     },
 };
 
@@ -264,7 +265,8 @@ fn render_inner(lua: &Lua) -> LuaResult<String> {
         });
     }
 
-    let composed = compose_tabline(&prefix.text, prefix.width, &items, &cfg);
+    let columns = api.get_global_int(lua, "columns").unwrap_or(0);
+    let composed = compose_tabline_with_width(&prefix.text, prefix.width, &items, &cfg, columns);
     nvim::state_mut::<TablineState>(lua)?.ranges = composed.ranges;
     Ok(composed.text)
 }
