@@ -3,6 +3,7 @@
 pub mod dock;
 pub mod render;
 pub mod settings;
+pub mod theme;
 
 /// Returns the workspace crate version string.
 pub fn version() -> &'static str {

@@ -26,6 +26,7 @@ nvim_session = { workspace = true }
 nvim_settings_ui = { workspace = true }
 nvim_tabline = { workspace = true }
 nvim_terminal = { workspace = true }
+nvim_theme = { workspace = true }
 nvim_tree = { workspace = true }
 nvim_treesitter = { workspace = true }
 nvim_ui = { workspace = true }

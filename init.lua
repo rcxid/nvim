@@ -4,11 +4,11 @@ vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
 require("config.options")
-vim.cmd.colorscheme("killer_queen")
 require("config.lsp").setup()
 
 local core = require("nvim_core")
 core.settings.reload()
+core.theme.setup()
 core.tabline.setup()
 core.dock.setup()
 core.session.setup()

@@ -483,6 +483,10 @@ impl NvimApi {
         self.set_option_value.call((name, value, opts))
     }
 
+    pub fn set_global_var<V: IntoLua>(&self, name: &str, value: V) -> LuaResult<()> {
+        self.vim_g.set(name, value)
+    }
+
     pub fn get_buf_option_bool(&self, lua: &Lua, buf: i64, name: &str) -> LuaResult<bool> {
         let opts = lua.create_table_with_capacity(0, 1)?;
         opts.set("buf", buf)?;
