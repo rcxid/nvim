@@ -45,18 +45,34 @@
 │   ├── ui/                     # 后续按需抽象的薄 Lua 原生 UI 组件
 │   └── nvim_core.so            # 构建产物（Windows 为 .dll，已被 .gitignore 忽略）
 └── crates/
-    ├── bridge/                 # 唯一的 cdylib：MODULES 注册表 + debug（~50 行）
-    ├── core/                   # 纯数据契约（PluginSpec / SettingKind / RenderLine，无 mlua）
-    ├── sdk/                    # 运行时 SDK（Rc<NvimApi> / to_lua_err / state_ref / settings store）
-    ├── ui/                     # 通用 UI 组件库（layout / builder / renderer / app / components）
-    └── plugins/                # 业务插件（核心逻辑 + plugin_spec + Lua UI 高内聚）
-        ├── comment/            # 代码注释插件
-        ├── finder/             # 模糊文件搜索 + live_grep
-        ├── git/                # Git 状态与分支
-        ├── scratch/            # 持久化临时文件管理
-        ├── session/            # 会话记忆
-        ├── settings_ui/        # 双栏 Settings 界面
-        └── tree/               # 左侧项目文件树
+    ├── bridge/                 # 唯一的 cdylib：MODULES 静态注册表 + debug
+    ├── core/                   # 纯数据契约（PluginSpec / SettingKind / RenderLine / theme，零 mlua）
+    ├── sdk/                    # 运行时 SDK（Rc<NvimApi> / to_lua_err / state_ref / settings / panel / dock）
+    ├── ui/                     # 通用 UI 组件库（layout / builder / renderer / app / components，含 PagedList）
+    └── plugins/                # 23 个业务插件（核心逻辑 + plugin_spec + Plugin trait 自注册）
+        ├── accel_jk/           # j/k 长按加速
+        ├── agent/              # AI Agent 面板（CLI 预设 / 历史 / 条件可见性）
+        ├── autopairs/          # 自动括号引号配对
+        ├── color/              # 行内 hex/rgb/hsl 颜色预览与转换
+        ├── comment/            # 代码注释切换
+        ├── crates/             # Cargo.toml 依赖版本提示与升级
+        ├── dock/               # 最左侧图标栏 Dock
+        ├── finder/             # 模糊文件搜索与 live_grep
+        ├── git/                # Git M1–M5（gutter / hunk / blame / status·branch·log / diffview）
+        ├── im/                 # macOS 零子进程输入法切换
+        ├── indent_line/        # 轻量垂直缩进参考线
+        ├── outline/            # 右侧 LSP 代码符号大纲侧边栏
+        ├── rust/               # rust-analyzer 扩展动作
+        ├── scratch/            # 持久化临时草稿管理
+        ├── session/            # 会话记忆与分页选择器
+        ├── settings_ui/        # 双栏 Settings 界面（支持 `/` 搜索与分组折叠）
+        ├── tabline/            # 顶部标签页栏（支持溢出裁剪与悬停）
+        ├── terminal/           # 浮动/底部集成终端
+        ├── theme/              # 强类型主题引擎与 TOML 自定义主题
+        ├── todo/               # TODO/FIXME/HACK/NOTE/PERF 高亮、跳转与项目列表
+        ├── tree/               # 左侧项目文件树（含 Git 状态着色与 reveal 定位）
+        ├── treesitter/         # 内置 Treesitter 管理与吸顶上下文（Sticky Scroll）
+        └── which_key/          # 快捷键前缀提示浮窗（<leader> / g / [ / ]）
 ```
 
 ---
