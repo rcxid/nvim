@@ -6,21 +6,23 @@ use mlua::prelude::*;
 use nvim_core_types::render::StyledLine;
 use nvim_sdk::nvim;
 use nvim_ui::{
-    components::Toast,
+    components::{Toast, truncate_ellipsis, viewport_rect},
     renderer::{PaneView, apply_pane_view},
 };
 
 use crate::{
     core::find_repo_root,
-    panels_core::{StatusEntry, fetch_status, stage_file},
+    panels_core::{StatusEntry, StatusSection, fetch_status, stage_file},
 };
 
-const FILE_LIST_WIDTH: i64 = 32;
+const FILE_LIST_WIDTH: i64 = 34;
 
 #[derive(Default)]
 struct DiffviewState {
     root: Option<PathBuf>,
     entries: Vec<StatusEntry>,
+    /// Maps 0-based rendered row index in `list_buf` to an index in `entries`.
+    row_to_entry: Vec<Option<usize>>,
     selected_idx: usize,
     list_win: Option<i64>,
     list_buf: Option<i64>,
@@ -58,6 +60,47 @@ fn read_head_lines(root: &PathBuf, rel_path: &str) -> Vec<String> {
     }
 }
 
+fn split_dir_file(rel_path: &str) -> (&str, &str) {
+    match rel_path.rsplit_once('/') {
+        Some((dir, file)) => (dir, file),
+        None => ("", rel_path),
+    }
+}
+
+fn section_title(section: StatusSection) -> &'static str {
+    match section {
+        StatusSection::Conflict => "Conflicts",
+        StatusSection::Staged => "Staged",
+        StatusSection::Unstaged => "Unstaged",
+        StatusSection::Untracked => "Untracked",
+    }
+}
+
+fn equalize_diff_panes(lua: &Lua, list_win: i64, left_win: i64, right_win: i64) -> LuaResult<()> {
+    let vp = viewport_rect(lua)?;
+    let api = nvim::api(lua)?;
+    let _ = api.win_set_width(list_win, FILE_LIST_WIDTH);
+    // Subtract list width and two vertical separator columns.
+    let remaining = (vp.width - FILE_LIST_WIDTH - 2).max(20);
+    let half = (remaining / 2).max(10);
+    let _ = api.win_set_width(left_win, half);
+    let _ = api.win_set_width(right_win, remaining - half);
+    Ok(())
+}
+
+fn configure_diff_win(lua: &Lua, win: i64, winbar: &str) -> LuaResult<()> {
+    let api = nvim::api(lua)?;
+    let _ = api.set_win_option(lua, win, "number", true);
+    let _ = api.set_win_option(lua, win, "relativenumber", false);
+    let _ = api.set_win_option(lua, win, "wrap", false);
+    let _ = api.set_win_option(lua, win, "foldenable", false);
+    let _ = api.set_win_option(lua, win, "foldcolumn", "0");
+    let _ = api.set_win_option(lua, win, "signcolumn", "no");
+    let _ = api.set_win_option(lua, win, "cursorline", true);
+    let _ = api.set_win_option(lua, win, "winbar", winbar);
+    Ok(())
+}
+
 fn render_file_list(lua: &Lua) -> LuaResult<()> {
     let (win_opt, buf_opt, ns_opt, entries, selected_idx) = {
         let st = nvim::state_ref::<DiffviewState>(lua)?;
@@ -85,38 +128,88 @@ fn render_file_list(lua: &Lua) -> LuaResult<()> {
         }
     };
 
-    let mut lines = Vec::with_capacity(entries.len() + 2);
-    lines.push(StyledLine::styled(
-        format!(" Diffview ({})", entries.len()),
-        "Title",
-    ));
-    lines.push(StyledLine::styled(" <CR> diff  s stage  R  q", "Comment"));
+    let mut lines = Vec::new();
+    let mut row_to_entry: Vec<Option<usize>> = Vec::new();
 
     if entries.is_empty() {
         lines.push(StyledLine::styled("  Working tree clean", "Comment"));
+        row_to_entry.push(None);
     } else {
-        for (idx, entry) in entries.iter().enumerate() {
-            let active = idx == selected_idx;
-            lines.push(
-                StyledLine::empty()
+        for section in [
+            StatusSection::Conflict,
+            StatusSection::Staged,
+            StatusSection::Unstaged,
+            StatusSection::Untracked,
+        ] {
+            let group: Vec<(usize, &StatusEntry)> = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.section == section)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            if !lines.is_empty() {
+                lines.push(StyledLine::empty());
+                row_to_entry.push(None);
+            }
+            lines.push(StyledLine::styled(
+                format!("▾ {} ({})", section_title(section), group.len()),
+                "Title",
+            ));
+            row_to_entry.push(None);
+
+            for (idx, entry) in group {
+                let active = idx == selected_idx;
+                let (dir, file) = split_dir_file(&entry.rel_path);
+                let max_name = usize::try_from((FILE_LIST_WIDTH - 6).max(10)).unwrap_or(24);
+                let file_disp = truncate_ellipsis(file, max_name);
+                let rem = max_name.saturating_sub(file_disp.chars().count() + 1);
+                let mut line = StyledLine::empty()
                     .push_styled(
                         if active { "▸ " } else { "  " },
                         if active { "Title" } else { "Normal" },
                     )
-                    .push_styled(entry.section.label(), entry.section.hl())
-                    .push_plain(" ")
                     .push_styled(&entry.code, entry.section.hl())
                     .push_plain(" ")
-                    .push_styled(&entry.rel_path, if active { "Title" } else { "Normal" }),
-            );
+                    .push_styled(file_disp, if active { "Title" } else { "Normal" });
+                if !dir.is_empty() && rem >= 4 {
+                    line = line
+                        .push_plain(" ")
+                        .push_styled(truncate_ellipsis(dir, rem), "Comment");
+                }
+                lines.push(line);
+                row_to_entry.push(Some(idx));
+            }
         }
     }
 
+    lines.push(StyledLine::empty());
+    row_to_entry.push(None);
+    lines.push(StyledLine::styled(" <CR> diff  s stage  R  q", "Comment"));
+    row_to_entry.push(None);
+
+    let first_entry_row = row_to_entry
+        .iter()
+        .position(|slot| *slot == Some(selected_idx))
+        .or_else(|| row_to_entry.iter().position(Option::is_some))
+        .map(|i| i + 1);
+
+    nvim::state_mut::<DiffviewState>(lua)?.row_to_entry = row_to_entry;
     drop(api);
+
     let view = PaneView::from_lines(lines);
     let _ = nvim::api(lua)?.set_buf_option(lua, buf, "modifiable", true);
     apply_pane_view(lua, buf, win_opt, ns, &view)?;
     let _ = nvim::api(lua)?.set_buf_option(lua, buf, "modifiable", false);
+
+    if let (Some(lw), Some(row)) = (win_opt, first_entry_row) {
+        let api = nvim::api(lua)?;
+        if api.win_is_valid(lw)? {
+            let row_i64 = i64::try_from(row).unwrap_or(1).max(1);
+            let _ = api.win_set_cursor(lua, lw, row_i64, 0);
+        }
+    }
     Ok(())
 }
 
@@ -148,49 +241,60 @@ fn show_entry_diff(lua: &Lua, idx: usize) -> LuaResult<()> {
         return Ok(());
     }
 
-    // Populate HEAD buffer (left pane).
-    let _ = api.set_buf_option(lua, left_buf, "modifiable", true);
-    api.buf_set_lines(left_buf, 0, -1, false, head_lines)?;
-    let _ = api.set_buf_option(lua, left_buf, "modifiable", false);
-    let _ = api.set_win_option(lua, left_win, "diff", true);
-
-    // Populate working tree file (right pane).
+    // Populate working tree file (right pane) first so we can mirror its filetype.
     let full_path = root.join(&entry.rel_path);
     let _ = api.set_current_win(right_win);
-    if full_path.exists() {
+    let right_buf = if full_path.exists() {
         let escaped = api.fnameescape(&full_path.to_string_lossy())?;
         api.cmd(&format!("edit {escaped}"))?;
+        api.get_current_buf()?
     } else {
         let empty = api.create_buf(false, true)?;
         let _ = api.win_set_buf(right_win, empty);
-    }
+        empty
+    };
+    let ft = api
+        .get_buf_option_str(lua, right_buf, "filetype")
+        .unwrap_or_default();
     let _ = api.cmd("diffthis")?;
 
-    // Sync diff on left pane as well.
+    // Populate HEAD buffer (left pane) with matching filetype and readable name.
     let _ = api.set_current_win(left_win);
     let _ = api.win_set_buf(left_win, left_buf);
+    let _ = api.set_buf_option(lua, left_buf, "modifiable", true);
+    api.buf_set_lines(left_buf, 0, -1, false, head_lines)?;
+    let _ = api.set_buf_option(lua, left_buf, "modifiable", false);
+    if !ft.is_empty() {
+        let _ = api.set_buf_option(lua, left_buf, "filetype", ft.as_str());
+    }
+    let head_label = format!("diffview://HEAD/{}", entry.rel_path);
+    let _ = api.cmd(&format!(
+        "silent keepalt file {}",
+        api.fnameescape(&head_label)?
+    ));
     let _ = api.cmd("diffthis")?;
 
+    let (_, file_name) = split_dir_file(&entry.rel_path);
+    drop(api);
+    configure_diff_win(lua, left_win, &format!("%#Comment#  HEAD · {file_name}"))?;
+    configure_diff_win(lua, right_win, &format!("%#Title#  Working · {file_name}"))?;
+
     if let Some(lw) = list_win_opt {
+        equalize_diff_panes(lua, lw, left_win, right_win)?;
+        let api = nvim::api(lua)?;
         if api.win_is_valid(lw)? {
             let _ = api.set_current_win(lw);
         }
     }
     nvim::state_mut::<DiffviewState>(lua)?.selected_idx = idx;
-    drop(api);
     render_file_list(lua)
 }
 
 fn entry_index_at_cursor(lua: &Lua) -> Option<usize> {
     let lw = nvim::state_ref::<DiffviewState>(lua).ok()?.list_win?;
     let row = usize::try_from(nvim::api(lua).ok()?.win_get_cursor(lw).ok()?.row).ok()?;
-    // Rows 1 and 2 are header + hints.
-    if row <= 2 {
-        return None;
-    }
-    let idx = row - 3;
-    let len = nvim::state_ref::<DiffviewState>(lua).ok()?.entries.len();
-    (idx < len).then_some(idx)
+    let st = nvim::state_ref::<DiffviewState>(lua).ok()?;
+    st.row_to_entry.get(row.checked_sub(1)?).copied().flatten()
 }
 
 fn refresh_entries(lua: &Lua) -> LuaResult<()> {
@@ -240,6 +344,7 @@ pub fn close(lua: &Lua) -> LuaResult<()> {
         st.left_buf = None;
         st.right_win = None;
         st.entries.clear();
+        st.row_to_entry.clear();
         st.root = None;
     }
     if was_open {
@@ -297,8 +402,14 @@ pub fn open(lua: &Lua) -> LuaResult<()> {
     let _ = api.set_win_option(lua, list_win, "relativenumber", false);
     let _ = api.set_win_option(lua, list_win, "winfixwidth", true);
     let _ = api.set_win_option(lua, list_win, "signcolumn", "no");
+    let _ = api.set_win_option(lua, list_win, "foldcolumn", "0");
     let _ = api.set_win_option(lua, list_win, "cursorline", true);
-    let _ = api.win_set_width(list_win, FILE_LIST_WIDTH);
+    let _ = api.set_win_option(
+        lua,
+        list_win,
+        "winbar",
+        format!("%#Title#  Diffview ({})", entries.len()),
+    );
 
     let key_opts = lua.create_table_with_capacity(0, 3)?;
     key_opts.set("buffer", list_buf)?;
@@ -340,6 +451,7 @@ pub fn open(lua: &Lua) -> LuaResult<()> {
         let mut st = nvim::state_mut::<DiffviewState>(lua)?;
         st.root = Some(root);
         st.entries = entries;
+        st.row_to_entry.clear();
         st.selected_idx = 0;
         st.list_win = Some(list_win);
         st.list_buf = Some(list_buf);
