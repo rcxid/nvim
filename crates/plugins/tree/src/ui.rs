@@ -830,6 +830,17 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
     let api = nvim::api(lua)?;
     let augroup = api.create_augroup(lua, "NvimCoreTreeSetup", true)?;
 
+    let cs_opts = lua.create_table_with_capacity(0, 2)?;
+    cs_opts.set("group", augroup)?;
+    cs_opts.set(
+        "callback",
+        lua.create_function(|lua, ()| {
+            let _ = define_indent_hl(lua);
+            Ok(())
+        })?,
+    )?;
+    api.create_autocmd("ColorScheme", &cs_opts)?;
+
     let stdin_opts = lua.create_table_with_capacity(0, 2)?;
     stdin_opts.set("group", augroup)?;
     stdin_opts.set(

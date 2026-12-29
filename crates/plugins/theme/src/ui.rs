@@ -103,6 +103,13 @@ pub fn apply_spec(lua: &Lua, spec: &ThemeSpec) -> LuaResult<()> {
         let tbl = style_to_lua(lua, &entry.style)?;
         let _ = api.set_hl(0, &entry.group, &tbl);
     }
+    // Notify plugins (dock, tabline, tree, ...) to re-apply their derived highlight groups.
+    let _ = api.cmd(&format!(
+        "silent! doautocmd <nomodeline> ColorScheme {}",
+        resolved.name
+    ));
+    let _ = api.cmd("silent! redrawtabline");
+    let _ = api.cmd("silent! redrawstatus");
     Ok(())
 }
 
