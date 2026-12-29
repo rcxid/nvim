@@ -5,6 +5,8 @@ pub mod blame;
 pub mod config;
 pub mod core;
 pub mod diff;
+pub mod panels;
+pub mod panels_core;
 pub mod ui;
 
 pub use core::{GitStatus, current_branch, parse_head_content, parse_porcelain_z, repo_status};
@@ -76,6 +78,21 @@ impl Plugin for GitPlugin {
                 "Show git blame details for the current line",
                 |lua, _| ui::blame_popup(lua),
             ),
+            CommandSpec::simple(
+                "NvimCoreGitStatus",
+                "Open interactive Git status popup",
+                |lua, _| panels::open_status(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitBranches",
+                "Open interactive Git branch switcher popup",
+                |lua, _| panels::open_branches(lua),
+            ),
+            CommandSpec::simple(
+                "NvimCoreGitLog",
+                "Open interactive Git commit log popup",
+                |lua, _| panels::open_log(lua),
+            ),
         ]
     }
 
@@ -135,6 +152,18 @@ impl Plugin for GitPlugin {
         tbl.set(
             "blame",
             lua.create_function(|lua, ()| ui::blame_popup(lua))?,
+        )?;
+        tbl.set(
+            "status_popup",
+            lua.create_function(|lua, ()| panels::open_status(lua))?,
+        )?;
+        tbl.set(
+            "branches_popup",
+            lua.create_function(|lua, ()| panels::open_branches(lua))?,
+        )?;
+        tbl.set(
+            "log_popup",
+            lua.create_function(|lua, ()| panels::open_log(lua))?,
         )?;
         Ok(tbl)
     }
