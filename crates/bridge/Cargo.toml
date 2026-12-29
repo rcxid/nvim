@@ -31,3 +31,4 @@ nvim_theme = { workspace = true }
 nvim_tree = { workspace = true }
 nvim_treesitter = { workspace = true }
 nvim_ui = { workspace = true }
+nvim_which_key = { workspace = true }

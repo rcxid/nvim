@@ -336,6 +336,7 @@ dependencies = [
  "nvim_tree",
  "nvim_treesitter",
  "nvim_ui",
+ "nvim_which_key",
 ]
 
 [[package]]
@@ -515,6 +516,16 @@ dependencies = [
  "mlua",
  "nvim_core_types",
  "nvim_sdk",
+]
+
+[[package]]
+name = "nvim_which_key"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "nvim_core_types",
+ "nvim_sdk",
+ "nvim_ui",
 ]
 
 [[package]]

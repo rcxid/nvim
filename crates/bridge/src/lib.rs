@@ -26,6 +26,7 @@ const MODULES: &[ModuleEntry] = &[
     ModuleEntry::of::<nvim_theme::ThemePlugin>(),
     ModuleEntry::of::<nvim_tree::TreePlugin>(),
     ModuleEntry::of::<nvim_treesitter::TreesitterPlugin>(),
+    ModuleEntry::of::<nvim_which_key::WhichKeyPlugin>(),
 ];
 
 #[mlua::lua_module]

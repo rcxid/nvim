@@ -38,6 +38,7 @@ nvim_theme = { path = "crates/plugins/theme" }
 nvim_tree = { path = "crates/plugins/tree" }
 nvim_treesitter = { path = "crates/plugins/treesitter" }
 nvim_ui = { path = "crates/ui" }
+nvim_which_key = { path = "crates/plugins/which_key" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"

@@ -94,6 +94,7 @@ pub struct NvimApi {
     keymap_set: LuaFunction,
     keymap_del: LuaFunction,
     get_keymap: LuaFunction,
+    buf_get_keymap: LuaFunction,
     vim_g: LuaTable,
     fn_getcwd: LuaFunction,
     fn_fnamemodify: LuaFunction,
@@ -192,6 +193,7 @@ impl NvimApi {
             keymap_set: keymap.get("set")?,
             keymap_del: keymap.get("del")?,
             get_keymap: api.get("nvim_get_keymap")?,
+            buf_get_keymap: api.get("nvim_buf_get_keymap")?,
             vim_g: vim.get("g")?,
             fn_getcwd: vfn.get("getcwd")?,
             fn_fnamemodify: vfn.get("fnamemodify")?,
@@ -712,6 +714,10 @@ impl NvimApi {
 
     pub fn get_keymap(&self, mode: &str) -> LuaResult<Vec<LuaTable>> {
         self.get_keymap.call(mode)
+    }
+
+    pub fn buf_get_keymap(&self, buf: i64, mode: &str) -> LuaResult<Vec<LuaTable>> {
+        self.buf_get_keymap.call((buf, mode))
     }
 
     /// Normalize a keymap `lhs` by expanding `<leader>` / `<localleader>` and canonicalizing
