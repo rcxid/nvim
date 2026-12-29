@@ -10,8 +10,17 @@ use std::{
 };
 
 use mlua::prelude::*;
+use nvim_core_types::render::StyledLine;
 use nvim_sdk::{nvim, plugin::Plugin};
-use nvim_ui::components::{Menu, MenuOpts, Toast};
+use nvim_ui::{
+    components::{
+        Menu, MenuOpts, Popup, PopupOpts, Toast,
+        popup::{hide_cursor, restore_cursor},
+        viewport_rect,
+    },
+    layout::WinRect,
+    renderer::PaneView,
+};
 
 use crate::{
     TreesitterPlugin,
@@ -123,29 +132,167 @@ pub fn status(lua: &Lua) -> LuaResult<()> {
     };
     let dir = data_dir(lua)?;
 
-    let mut lines = Vec::with_capacity(PARSERS.len() + 5);
-    match lang {
-        Some(l) => {
-            let inst = if api.treesitter_lang_installed(&l) {
-                "installed"
-            } else {
-                "missing"
-            };
-            lines.push(format!("Buffer: lang={l} ({inst}), active={active}"));
-        }
-        None => lines.push(format!("Buffer: (no filetype), active={active}")),
-    }
-    lines.push(format!("Data dir: {dir}"));
-    lines.push("Curated parsers:".to_string());
+    let mut installed_count = 0usize;
+    let mut parser_states = Vec::with_capacity(PARSERS.len());
     for spec in PARSERS {
-        let state = if api.treesitter_lang_installed(spec.lang) {
-            "OK"
-        } else {
-            "MISSING"
-        };
-        lines.push(format!("  [{state:>7}] {}", spec.lang));
+        let ok = api.treesitter_lang_installed(spec.lang);
+        if ok {
+            installed_count += 1;
+        }
+        parser_states.push((spec.lang, ok));
     }
-    api.notify_info(&lines.join("\n"))
+
+    let cur_lang_installed = lang
+        .as_deref()
+        .map(|l| api.treesitter_lang_installed(l))
+        .unwrap_or(false);
+    drop(api);
+
+    let width: usize = 60;
+    let mut lines = Vec::new();
+
+    // Buffer summary line
+    let mut buf_line = StyledLine::plain(" ").push_styled("Buffer   ", "Comment");
+    match &lang {
+        Some(l) => {
+            buf_line = buf_line
+                .push_styled(l, "Title")
+                .push_plain("  ")
+                .push_styled(
+                    if cur_lang_installed {
+                        "● installed"
+                    } else {
+                        "○ missing"
+                    },
+                    if cur_lang_installed {
+                        "DiagnosticOk"
+                    } else {
+                        "DiagnosticWarn"
+                    },
+                )
+                .push_plain("  ")
+                .push_styled(
+                    if active { "active" } else { "inactive" },
+                    if active { "Special" } else { "Comment" },
+                );
+        }
+        None => {
+            buf_line = buf_line.push_styled("(no filetype)", "Comment");
+        }
+    }
+    lines.push(buf_line);
+    lines.push(
+        StyledLine::plain(" ")
+            .push_styled("Data dir ", "Comment")
+            .push_styled(dir, "Normal"),
+    );
+    lines.push(StyledLine::styled("─".repeat(width), "FloatBorder"));
+
+    // Two-column parser grid
+    let col_w = (width.saturating_sub(2)) / 2;
+    for chunk in parser_states.chunks(2) {
+        let mut line = StyledLine::plain(" ");
+        for (name, ok) in chunk {
+            let icon = if *ok { "● " } else { "○ " };
+            let hl = if *ok {
+                "DiagnosticOk"
+            } else {
+                "DiagnosticWarn"
+            };
+            let label = if *ok { "ok" } else { "missing" };
+            let used = 2 + name.chars().count() + 2 + label.chars().count();
+            let pad = col_w.saturating_sub(used);
+            line = line
+                .push_styled(icon, hl)
+                .push_styled(*name, "Normal")
+                .push_plain("  ")
+                .push_styled(label, if *ok { "Comment" } else { "DiagnosticWarn" });
+            if pad > 0 {
+                line = line.push_plain(" ".repeat(pad));
+            }
+        }
+        lines.push(line);
+    }
+
+    lines.push(StyledLine::styled("─".repeat(width), "FloatBorder"));
+    let summary = format!(" {installed_count}/{} installed", PARSERS.len());
+    let hints = "i install  q esc ";
+    let gap = width
+        .saturating_sub(summary.chars().count() + hints.chars().count())
+        .max(1);
+    lines.push(
+        StyledLine::empty()
+            .push_styled(summary, "Special")
+            .push_plain(" ".repeat(gap))
+            .push_styled(hints, "Comment"),
+    );
+
+    let vp = viewport_rect(lua)?;
+    let win_w = i64::try_from(width)
+        .unwrap_or(60)
+        .min((vp.width - 4).max(40));
+    let win_h = i64::try_from(lines.len())
+        .unwrap_or(10)
+        .clamp(4, (vp.height - 6).max(6));
+    let rect = WinRect {
+        row: ((vp.height - win_h) / 2).max(1),
+        col: ((vp.width - win_w) / 2).max(0),
+        width: win_w,
+        height: win_h,
+    };
+
+    let saved_cursor = hide_cursor(lua).ok().flatten();
+    let closed = Rc::new(RefCell::new(false));
+    let mut opts = PopupOpts::default()
+        .with_title("Treesitter Status")
+        .focus(true);
+    opts.namespace = "nvim_core_treesitter_status";
+    let popup = Popup::open(lua, rect, opts)?;
+    popup.set_view(lua, &PaneView::from_lines(lines))?;
+
+    let close_fn = {
+        let p = popup.clone();
+        let c = Rc::clone(&closed);
+        let sc = saved_cursor.clone();
+        move |lua: &Lua| -> LuaResult<()> {
+            if *c.borrow() {
+                return Ok(());
+            }
+            *c.borrow_mut() = true;
+            restore_cursor(lua, &sc);
+            p.close(lua)
+        }
+    };
+
+    for lhs in ["q", "<Esc>"] {
+        let cb = close_fn.clone();
+        popup.bind_keymap(lua, "n", lhs, lua.create_function(move |lua, ()| cb(lua))?)?;
+    }
+    {
+        let cb = close_fn.clone();
+        popup.bind_keymap(
+            lua,
+            "n",
+            "i",
+            lua.create_function(move |lua, ()| {
+                cb(lua)?;
+                install_interactive(lua)
+            })?,
+        )?;
+    }
+
+    let api = nvim::api(lua)?;
+    let group = api.create_augroup(lua, "NvimCoreTreesitterStatus", true)?;
+    let leave_opts = lua.create_table_with_capacity(0, 4)?;
+    leave_opts.set("group", group)?;
+    leave_opts.set("buffer", popup.buf)?;
+    leave_opts.set("once", true)?;
+    leave_opts.set(
+        "callback",
+        lua.create_function(move |lua, ()| close_fn(lua))?,
+    )?;
+    api.create_autocmd("BufLeave", &leave_opts)?;
+    Ok(())
 }
 
 fn finish_install(
