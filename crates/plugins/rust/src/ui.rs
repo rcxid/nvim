@@ -147,7 +147,7 @@ pub fn open_cargo(lua: &Lua) -> LuaResult<()> {
         let escaped = api.fnameescape(&path)?;
         api.cmd(&format!("edit {escaped}"))
     })?;
-    send_ra_request(lua, "rust-analyzer/openCargoToml", false, cb)
+    send_ra_request(lua, "experimental/openCargoToml", false, cb)
 }
 
 pub fn parent_module(lua: &Lua) -> LuaResult<()> {
