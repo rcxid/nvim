@@ -8,7 +8,7 @@ use nvim_ui::components::Toast;
 
 use crate::{
     ColorPlugin,
-    core::{Rgb, scan_hex_colors},
+    core::{ColorFormat, Rgb, convert_color_at_col, scan_colors},
 };
 
 const NS_NAME: &str = "nvim_core_color";
@@ -108,7 +108,7 @@ pub fn refresh_buf(lua: &Lua, buf: i64) -> LuaResult<()> {
 
     let _ = api.buf_clear_namespace(buf, ns, 0, -1);
     for (row_idx, line) in lines.iter().enumerate() {
-        let matches = scan_hex_colors(line, bg);
+        let matches = scan_colors(line, bg);
         if matches.is_empty() {
             continue;
         }
@@ -168,6 +168,39 @@ pub fn cmd_mode(lua: &Lua, arg: Option<String>) -> LuaResult<()> {
     };
     ColorPlugin::settings(lua).set(crate::keys::MODE, next.to_string(), true)?;
     Toast::info(lua, &format!("Color preview mode -> {next}"))
+}
+
+pub fn cmd_convert(lua: &Lua, arg: Option<String>) -> LuaResult<()> {
+    let target = match arg.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some("hex") => Some(ColorFormat::Hex),
+        Some("rgb") => Some(ColorFormat::Rgb),
+        Some("hsl") => Some(ColorFormat::Hsl),
+        Some(other) => {
+            return Toast::warn(lua, &format!("Unknown format '{other}' (use hex|rgb|hsl)"));
+        }
+        None => None,
+    };
+
+    let api = nvim::api(lua)?;
+    let win = api.get_current_win()?;
+    let buf = api.get_current_buf()?;
+    let pos = api.win_get_cursor(win)?;
+    let row0 = pos.row.saturating_sub(1);
+    let col = usize::try_from(pos.col).unwrap_or(0);
+    let lines = api.buf_get_lines(buf, row0, row0 + 1, false)?;
+    let Some(line) = lines.first() else {
+        return Ok(());
+    };
+    let bg = normal_bg(lua);
+    let Some(replaced) = convert_color_at_col(line, col, bg, target) else {
+        return Toast::info(lua, "No color literal under cursor");
+    };
+    let mut updated = String::with_capacity(line.len() + replaced.text.len());
+    updated.push_str(&line[..replaced.col_start]);
+    updated.push_str(&replaced.text);
+    updated.push_str(&line[replaced.col_end..]);
+    api.buf_set_lines(buf, row0, row0 + 1, false, vec![updated])?;
+    Toast::info(lua, &format!("Converted -> {}", replaced.text))
 }
 
 pub fn setup_inner(lua: &Lua) -> LuaResult<()> {

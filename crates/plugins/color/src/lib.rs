@@ -33,6 +33,14 @@ impl Plugin for ColorPlugin {
                     ui::cmd_mode(lua, arg)
                 },
             ),
+            CommandSpec::with_optional_arg(
+                "NvimCoreColorConvert",
+                "Convert color literal under cursor (hex|rgb|hsl)",
+                |lua, opts| {
+                    let arg: Option<String> = opts.get("args").ok();
+                    ui::cmd_convert(lua, arg)
+                },
+            ),
         ]
     }
 
