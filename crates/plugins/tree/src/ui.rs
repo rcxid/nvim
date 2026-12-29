@@ -870,7 +870,14 @@ fn setup_inner(lua: &Lua) -> LuaResult<()> {
                 (api.argc()?, api.has_ui()?)
             };
             if argc == 0 && has_ui {
+                let prev_win = nvim::api(lua)?.get_current_win().ok();
                 open_inner(lua, None)?;
+                if let Some(win) = prev_win {
+                    let api = nvim::api(lua)?;
+                    if api.win_is_valid(win).unwrap_or(false) && panel::is_center_win(lua, win) {
+                        let _ = api.set_current_win(win);
+                    }
+                }
             }
             Ok(())
         })?,
